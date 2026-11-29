@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtMultimedia
 
 ApplicationWindow {
     id: window
-    required property QtObject controller
     readonly property color paper: "#fcf4e9"
     readonly property color ink: "#3d1835"
     readonly property color plum: "#692d70"
@@ -148,6 +149,99 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    Dialog {
+        id: proofDialog
+        objectName: "proofDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(405, window.width - 38)
+        modal: true
+        title: "사진으로 미션 인증"
+        onOpened: proofCamera.start()
+        onClosed: proofCamera.stop()
+
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+        contentItem: ColumnLayout {
+            spacing: 9
+            InkText {
+                Layout.fillWidth: true
+                text: "사진은 OpenAI로 전송되어 미션 수행 증거를 판별합니다. 사진만으로 완료 여부를 확인하기 어려우면 완료되지 않습니다."
+                wrapMode: Text.Wrap
+                color: window.muted
+            }
+            VideoOutput {
+                id: cameraPreview
+                Layout.fillWidth: true
+                Layout.preferredHeight: 190
+                fillMode: VideoOutput.PreserveAspectFit
+            }
+            InkText {
+                id: cameraError
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: ""
+                wrapMode: Text.Wrap
+                color: window.rose
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                PaperButton {
+                    Layout.fillWidth: true
+                    text: "카메라 촬영"
+                    enabled: proofImageCapture.readyForCapture && !controller.verifying
+                    onClicked: proofImageCapture.captureToFile(controller.newCapturePath())
+                }
+                PaperButton {
+                    Layout.fillWidth: true
+                    fill: window.lilac
+                    textColor: window.ink
+                    text: "이미지 선택"
+                    enabled: !controller.verifying
+                    onClicked: {
+                        proofDialog.close()
+                        proofFileDialog.open()
+                    }
+                }
+            }
+            PaperButton {
+                Layout.alignment: Qt.AlignRight
+                fill: window.lilac
+                textColor: window.ink
+                text: "취소"
+                onClicked: proofDialog.close()
+            }
+        }
+
+        CaptureSession {
+            camera: Camera {
+                id: proofCamera
+                onErrorOccurred: function(error, errorString) {
+                    cameraError.text = errorString
+                }
+            }
+            imageCapture: ImageCapture {
+                id: proofImageCapture
+                onImageSaved: function(id, fileName) {
+                    proofDialog.close()
+                    controller.verifyCapturedImage(fileName)
+                }
+                onErrorOccurred: function(id, error, errorString) {
+                    cameraError.text = errorString
+                }
+            }
+            videoOutput: cameraPreview
+        }
+    }
+
+    FileDialog {
+        id: proofFileDialog
+        objectName: "proofFileDialog"
+        title: "인증할 이미지 선택"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp)"]
+        onAccepted: controller.verifyImage(selectedFile.toString())
     }
 
     Dialog {
@@ -344,7 +438,6 @@ ApplicationWindow {
 
         TabBar {
             id: tabs
-            property int catalogUnlockIndex: -1
             Layout.fillWidth: true
             Layout.leftMargin: 21
             Layout.rightMargin: 21
@@ -352,17 +445,11 @@ ApplicationWindow {
             spacing: 5
             background: Item {}
             onCurrentIndexChanged: {
-                if (currentIndex === 1 && !controller.adminUnlocked) {
-                    currentIndex = catalogUnlockIndex >= 0 ? catalogUnlockIndex : 0
-                    pinDialog.openForCatalog()
-                } else {
-                    catalogUnlockIndex = currentIndex
-                    controller.refresh()
-                }
+                controller.refresh()
             }
 
             Repeater {
-                model: ["오늘의 미션", "미션관리", "기록"]
+                model: ["오늘의 미션", "미션 목록", "기록"]
                 delegate: TabButton {
                     id: tab
                     required property string modelData
@@ -546,15 +633,21 @@ ApplicationWindow {
                         PaperButton {
                             objectName: "completeButton"
                             Layout.alignment: Qt.AlignHCenter
-                            text: controller.daily.completed ? "완료됨" : "미션 완료"
-                            enabled: !controller.daily.completed
-                            onClicked: controller.complete()
+                            text: controller.daily.completed ? "완료됨"
+                                : controller.verifying ? "사진 확인 중..." : "사진으로 인증하고 완료"
+                            enabled: !controller.daily.completed && !controller.verifying
+                            onClicked: proofDialog.open()
                         }
 
                         InkText {
                             Layout.alignment: Qt.AlignHCenter
-                            text: controller.daily.completed ? "완료 도장이 찍혔어요!" : "오늘의 미션이 저장됐어요."
-                            color: window.muted
+                            Layout.fillWidth: true
+                            visible: controller.daily.completed || controller.verificationMessage.length > 0
+                            text: controller.daily.completed ? "완료 도장이 찍혔어요!" : controller.verificationMessage
+                            color: controller.verifying ? window.muted
+                                : controller.daily.completed ? window.plum : window.rose
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -567,13 +660,29 @@ ApplicationWindow {
                     spacing: 9
                     PaperHeading {
                         Layout.alignment: Qt.AlignHCenter
-                        title: "미션 관리"
+                        title: "미션 목록"
+                    }
+                    InkText {
+                        Layout.fillWidth: true
+                        text: "등록된 미션과 난이도, 활성 상태를 확인할 수 있어요."
+                        color: window.muted
+                        wrapMode: Text.Wrap
                     }
                     PaperButton {
                         objectName: "addMissionButton"
                         Layout.alignment: Qt.AlignRight
+                        visible: controller.adminUnlocked
                         text: "미션 추가"
                         onClicked: missionEditor.openFor(null)
+                    }
+                    PaperButton {
+                        objectName: "adminLoginButton"
+                        Layout.alignment: Qt.AlignRight
+                        visible: !controller.adminUnlocked
+                        fill: window.lilac
+                        textColor: window.ink
+                        text: "관리자 인증"
+                        onClicked: pinDialog.openForCatalog()
                     }
                     InkText {
                         visible: controller.catalog.length === 0
@@ -614,6 +723,7 @@ ApplicationWindow {
                                 }
                                 PaperButton {
                                     objectName: "edit-" + entry.modelData.missionId
+                                    visible: controller.adminUnlocked
                                     text: "수정"
                                     implicitHeight: 34
                                     fill: window.lilac
@@ -622,6 +732,7 @@ ApplicationWindow {
                                 }
                                 PaperButton {
                                     objectName: "delete-" + entry.modelData.missionId
+                                    visible: controller.adminUnlocked
                                     text: "삭제"
                                     implicitHeight: 34
                                     fill: window.lilac
