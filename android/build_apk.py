@@ -17,6 +17,7 @@ APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
+    "photo_verifier.py", "PhotoProof.qml", "CameraProof.qml",
 )
 
 
@@ -69,8 +70,10 @@ def configure_buildozer(spec: Path) -> None:
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
-    if not {"INTERNET", "android.permission.INTERNET"}.intersection(permissions):
-        permissions.append("android.permission.INTERNET")
+    for name in ("INTERNET", "CAMERA"):
+        full_name = "android.permission." + name
+        if name not in permissions and full_name not in permissions:
+            permissions.append(full_name)
     app["android.permissions"] = ", ".join(permissions)
     with spec.open("w", encoding="utf-8") as file:
         config.write(file)
@@ -88,7 +91,7 @@ def main() -> None:
         deploy, "--name", "DailyMission",
         "--wheel-pyside", str(args.wheel_pyside.resolve()),
         "--wheel-shiboken", str(args.wheel_shiboken.resolve()),
-        "--extra-modules", "QuickControls2,Network", "--init", "--keep-deployment-files",
+        "--extra-modules", "QuickControls2,Network,Multimedia", "--init", "--keep-deployment-files",
     ]
     for option, path in (("--sdk-path", args.sdk_path), ("--ndk-path", args.ndk_path)):
         if path is not None:

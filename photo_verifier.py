@@ -1,0 +1,230 @@
+import base64
+import json
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QBuffer, QByteArray, QCameraPermission, QFile, QIODevice, QObject, Property, QTemporaryDir,
+    QThreadPool, QTimer, Qt, QUrl, Signal, Slot,
+)
+from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QPainter
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
+
+MAX_IMAGE = 2 * 1024 * 1024
+MAX_UPLOAD = 20 * 1024 * 1024
+MAX_RESPONSE = 16384
+
+
+def endpoint_is_allowed(url: QUrl) -> bool:
+    return (
+        url.isValid() and bool(url.host()) and not url.userInfo()
+        and not url.hasQuery() and not url.hasFragment() and url.path() == "/verify"
+        and (url.scheme() == "https" or
+             (url.scheme() == "http" and url.host() in {"localhost", "127.0.0.1", "::1"}))
+    )
+
+
+def image_as_jpeg(source: QUrl) -> bytes:
+    if source.scheme() not in {"file", "content"}:
+        raise ValueError("Unsupported photo URL.")
+    file = QFile(source.toLocalFile() if source.isLocalFile() else source.toString())
+    if not file.open(QIODevice.OpenModeFlag.ReadOnly):
+        raise ValueError("Cannot read the photo.")
+    try:
+        if file.size() > MAX_UPLOAD:
+            raise ValueError("The photo exceeds 20 MiB.")
+        raw = file.read(MAX_UPLOAD + 1)
+    finally:
+        file.close()
+    if raw.isEmpty() or raw.size() > MAX_UPLOAD:
+        raise ValueError("The photo is empty or exceeds 20 MiB.")
+
+    original = QBuffer(raw)
+    if not original.open(QIODevice.OpenModeFlag.ReadOnly):
+        raise ValueError("The photo buffer could not be opened.")
+    try:
+        reader = QImageReader(original)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if not size.isValid() or size.width() * size.height() > 32_000_000:
+            raise ValueError("Invalid or excessive image dimensions.")
+        if max(size.width(), size.height()) > 1600:
+            reader.setScaledSize(size.scaled(1600, 1600, Qt.AspectRatioMode.KeepAspectRatio))
+        image = reader.read()
+    finally:
+        original.close()
+    if image.isNull():
+        raise ValueError("Invalid image.")
+    # Re-encoding a fresh JPEG strips source metadata and normalizes the format.
+    normalized = QImage(image.size(), QImage.Format.Format_RGB32)
+    normalized.fill(Qt.GlobalColor.white)
+    with QPainter(normalized) as painter:
+        painter.drawImage(0, 0, image)
+    encoded = QByteArray()
+    buffer = QBuffer(encoded)
+    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise ValueError("The JPEG buffer could not be opened.")
+    try:
+        saved = normalized.save(buffer, "JPEG", 86)
+    finally:
+        buffer.close()
+    if not saved or encoded.size() > MAX_IMAGE:
+        raise ValueError("The JPEG could not be prepared.")
+    return bytes(encoded)
+
+
+class PhotoVerifier(QObject):
+    changed = Signal()
+    finished = Signal(object, str, str)
+    cameraReady = Signal()
+    cameraDenied = Signal()
+    _prepared = Signal(object, bytes)
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._endpoint = settings.value("photo/endpoint", "", type=str)
+        self._token = ""
+        self._busy = False
+        self._request = None
+        self._network = QNetworkAccessManager(self)
+        self._deadline = QTimer(self, singleShot=True, interval=35000)
+        self._deadline.timeout.connect(self._abort)
+        self._prepared.connect(self._send, Qt.ConnectionType.QueuedConnection)
+        self._camera_files = QTemporaryDir()
+
+    @Property(str, notify=changed)
+    def endpoint(self):
+        return self._endpoint
+
+    @Property(bool, notify=changed)
+    def configured(self):
+        return bool(self._token)
+
+    @Property(bool, notify=changed)
+    def busy(self):
+        return self._busy
+
+    @Slot(str, str, result=bool)
+    def configure(self, address, token):
+        url = QUrl(address.strip())
+        if not endpoint_is_allowed(url):
+            return False
+        token = token.strip()
+        if not token or len(token) > 512 or not token.isascii() or not token.isprintable():
+            return False
+        self._endpoint = url.toString()
+        self._token = token
+        self._settings.setValue("photo/endpoint", self._endpoint)
+        self.changed.emit()
+        return True
+
+    @Slot()
+    def requestCamera(self):
+        application = QGuiApplication.instance()
+        permission = QCameraPermission()
+        status = application.checkPermission(permission)
+        if status == Qt.PermissionStatus.Granted:
+            self.cameraReady.emit()
+        elif status == Qt.PermissionStatus.Undetermined:
+            application.requestPermission(permission, self, self._camera_permission_received)
+        else:
+            self.cameraDenied.emit()
+
+    def _camera_permission_received(self, answer):
+        if answer.status() == Qt.PermissionStatus.Granted:
+            self.cameraReady.emit()
+        else:
+            self.cameraDenied.emit()
+
+    @Slot(result=str)
+    def capturePath(self):
+        if not self._camera_files.isValid():
+            return ""
+        return self._camera_files.filePath("mission.jpg")
+
+    @Slot(str)
+    def discardCapture(self, path):
+        expected = self.capturePath()
+        if expected and Path(path).resolve() == Path(expected).resolve():
+            Path(expected).unlink(missing_ok=True)
+
+    def propose(self, draw, source, *, capture=False):
+        if self._busy:
+            return
+        url = QUrl(self._endpoint)
+        if not self._token or not endpoint_is_allowed(url):
+            self.finished.emit(draw, "error", "사진 인증 서버 주소와 접속 토큰을 설정해 주세요.")
+            if capture:
+                self.discardCapture(source.toLocalFile())
+            return
+
+        access_token = self._token
+        self._busy = True
+        self.changed.emit()
+
+        def prepare():
+            data = b""
+            try:
+                data = image_as_jpeg(source)
+            except (OSError, ValueError, RuntimeError):
+                pass
+            finally:
+                if capture:
+                    try:
+                        self.discardCapture(source.toLocalFile())
+                    except OSError:
+                        pass
+                self._prepared.emit((draw, url, access_token), data)
+
+        QThreadPool.globalInstance().start(prepare)
+
+    def _send(self, job, data):
+        draw, url, token = job
+        if not data:
+            self._finish(draw, "error", "사진을 읽을 수 없어요. 다른 사진으로 시도해 주세요.")
+            return
+        request = QNetworkRequest(url)
+        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
+        request.setRawHeader(b"Authorization", ("Bearer " + token).encode("ascii"))
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
+        request.setTransferTimeout(32000)
+        payload = json.dumps({"mission": draw.mission.content, "image": base64.b64encode(data).decode()}).encode()
+        reply = self._network.post(request, QByteArray(payload))
+        self._request = reply
+        reply.setReadBufferSize(MAX_RESPONSE + 1)
+        reply.readyRead.connect(lambda: reply.abort() if reply.bytesAvailable() > MAX_RESPONSE else None)
+        reply.finished.connect(lambda: self._read_reply(draw, reply))
+        self._deadline.start()
+
+    def _abort(self):
+        if self._request is not None:
+            self._request.abort()
+
+    def _read_reply(self, draw, reply):
+        self._deadline.stop()
+        self._request = None
+        verdict, reason = "error", "사진 인증에 실패했어요. 연결을 확인하고 다시 시도해 주세요."
+        try:
+            status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+            if status == 401:
+                reason = "인증 서버 접속 토큰을 확인해 주세요."
+            elif reply.error() == QNetworkReply.NetworkError.NoError and status == 200:
+                data = bytes(reply.read(MAX_RESPONSE + 1))
+                if len(data) > MAX_RESPONSE:
+                    raise ValueError("Response too large.")
+                result = json.loads(data)
+                if (isinstance(result, dict) and result.get("verdict") in ("completed", "uncertain", "not_completed")
+                        and isinstance(result.get("reason"), str)):
+                    verdict, reason = result["verdict"], result["reason"][:240]
+        except (UnicodeError, ValueError, TypeError):
+            pass
+        finally:
+            reply.deleteLater()
+        self._finish(draw, verdict, reason)
+
+    def _finish(self, draw, verdict, reason):
+        self._busy = False
+        self.changed.emit()
+        self.finished.emit(draw, verdict, reason)

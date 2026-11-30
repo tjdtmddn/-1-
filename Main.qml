@@ -21,7 +21,7 @@ ApplicationWindow {
     readonly property int railWidth: useRail ? 88 : 0
     readonly property real bodyWidth: Math.max(0, screenLayout.width - railWidth)
     readonly property real bodyGutter: mobile ? Math.max(bodyWidth < 360 ? 12 : 16, (bodyWidth - 680) / 2) : 21
-    readonly property var visibleMissions: mobile ? controller.catalog.filter(mission => mission.active) : controller.catalog
+    readonly property var visibleMissions: controller.adminUnlocked ? controller.catalog : controller.catalog.filter(mission => mission.active)
     readonly property string uiFont: mobile ? "sans-serif" : "Malgun Gothic"
     property string selectedDifficulty: ""
     property string calendarSelection: ""
@@ -105,7 +105,7 @@ ApplicationWindow {
         modal: true
         title: "관리자 인증"
 
-        function openForCatalog() {
+        function openForEditing() {
             pinField.text = ""
             pinError.text = ""
             open()
@@ -115,7 +115,7 @@ ApplicationWindow {
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 9
-            InkText { text: "미션관리를 위해 PIN을 입력하세요."; wrapMode: Text.Wrap }
+            InkText { text: "미션을 추가·수정·삭제하려면 PIN을 입력하세요."; wrapMode: Text.Wrap }
             TextField {
                 id: pinField
                 objectName: "adminPinField"
@@ -146,7 +146,7 @@ ApplicationWindow {
                     onClicked: {
                         if (controller.verifyAdminPin(pinField.text)) {
                             pinDialog.close()
-                            tabs.currentIndex = 1
+
                         } else {
                             pinError.text = controller.pinLocked
                                 ? "PIN 입력 횟수를 초과했습니다. 앱을 다시 시작해 주세요."
@@ -387,9 +387,20 @@ ApplicationWindow {
     Connections {
         target: controller
         function onChanged() {
-            if (drawMotion.active && !controller.daily.missionId)
+            if (drawMotion && drawMotion.active && !controller.daily.missionId)
                 drawMotion.finish()
         }
+    }
+
+    PhotoProof {
+        id: photoProof
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(405, window.width - 28)
+        controller: window.controller
+        cardColor: window.card
+        borderColor: window.edge
+        ink: window.ink
     }
 
     Connections {
@@ -542,7 +553,6 @@ ApplicationWindow {
 
         TabBar {
             id: tabs
-            property int catalogUnlockIndex: -1
             visible: !window.mobile
             Layout.fillWidth: true
             Layout.leftMargin: 21
@@ -550,18 +560,10 @@ ApplicationWindow {
             Layout.topMargin: 8
             spacing: 5
             background: Item {}
-            onCurrentIndexChanged: {
-                if (currentIndex === 1 && !window.mobile && !controller.adminUnlocked) {
-                    currentIndex = catalogUnlockIndex >= 0 ? catalogUnlockIndex : 0
-                    pinDialog.openForCatalog()
-                } else {
-                    catalogUnlockIndex = currentIndex
-                    controller.refresh()
-                }
-            }
+            onCurrentIndexChanged: controller.refresh()
 
             Repeater {
-                model: ["오늘의 미션", window.mobile ? "미션 목록" : "미션관리", "기록"]
+                model: ["오늘의 미션", "미션 목록", "기록"]
                 delegate: TabButton {
                     id: tab
                     required property string modelData
@@ -807,9 +809,9 @@ ApplicationWindow {
                         PaperButton {
                             objectName: "completeButton"
                             Layout.alignment: Qt.AlignHCenter
-                            text: controller.daily.completed ? "완료됨" : "미션 완료"
+                            text: controller.daily.completed ? "완료됨" : "사진으로 인증"
                             enabled: !controller.daily.completed
-                            onClicked: controller.complete()
+                            onClicked: photoProof.open()
                         }
 
                         InkText {
@@ -828,14 +830,30 @@ ApplicationWindow {
                     spacing: 9
                     PaperHeading {
                         Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
-                        title: window.mobile ? "미션 목록" : "미션 관리"
+                        title: "미션 목록"
                     }
-                    PaperButton {
-                        objectName: "addMissionButton"
-                        visible: !window.mobile
-                        Layout.alignment: Qt.AlignRight
-                        text: "미션 추가"
-                        onClicked: missionEditor.openFor(null)
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: childrenRect.height
+                        spacing: 6
+                        PaperButton {
+                            objectName: "adminAccessButton"
+                            text: controller.adminUnlocked ? "관리자 잠금" : "관리자 인증"
+                            fill: window.lilac
+                            textColor: window.ink
+                            onClicked: {
+                                if (controller.adminUnlocked)
+                                    controller.lockAdmin()
+                                else
+                                    pinDialog.openForEditing()
+                            }
+                        }
+                        PaperButton {
+                            objectName: "addMissionButton"
+                            visible: controller.adminUnlocked
+                            text: "미션 추가"
+                            onClicked: missionEditor.openFor(null)
+                        }
                     }
                     InkText {
                         visible: window.visibleMissions.length === 0
@@ -869,14 +887,14 @@ ApplicationWindow {
                                         font.bold: true
                                     }
                                     InkText {
-                                        text: entry.modelData.difficulty + (window.mobile ? "" : (entry.modelData.active ? " · 활성" : " · 비활성"))
+                                        text: entry.modelData.difficulty + (controller.adminUnlocked ? (entry.modelData.active ? " · 활성" : " · 비활성") : "")
                                         color: entry.modelData.active ? window.plum : window.muted
                                         font.pixelSize: 12
                                     }
                                 }
                                 PaperButton {
                                     objectName: "edit-" + entry.modelData.missionId
-                                    visible: !window.mobile
+                                    visible: controller.adminUnlocked
                                     text: "수정"
                                     implicitHeight: 34
                                     fill: window.lilac
@@ -885,7 +903,7 @@ ApplicationWindow {
                                 }
                                 PaperButton {
                                     objectName: "delete-" + entry.modelData.missionId
-                                    visible: !window.mobile
+                                    visible: controller.adminUnlocked
                                     text: "삭제"
                                     implicitHeight: 34
                                     fill: window.lilac

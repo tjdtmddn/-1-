@@ -4,7 +4,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -15,6 +15,7 @@ from draw_storage import DailyDraw, list_records, load_draw, mark_completed, sav
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
 from mission_history import HistoryFormatError
 from missions import DIFFICULTIES
+from photo_verifier import PhotoVerifier
 from admin_auth import get_admin_pin, MAX_PIN_ATTEMPTS
 
 
@@ -31,6 +32,9 @@ class MissionController(QObject):
         super().__init__()
         self._updater = AndroidUpdater(self.mobile, self)
         self._settings = QSettings("DailyMission", "DailyMission")
+        self._photo_verifier = PhotoVerifier(self._settings, self)
+        self._photo_verifier.finished.connect(self._photo_finished)
+        self._photo_status = ""
         stored_mode = self._settings.value("draw/animation", "dice", type=str)
         self._animation_mode = stored_mode if stored_mode in self.ANIMATION_MODES else "dice"
         self._today = date.today()
@@ -51,6 +55,14 @@ class MissionController(QObject):
     @Property(QObject, constant=True)
     def updater(self):
         return self._updater
+
+    @Property(QObject, constant=True)
+    def photoVerifier(self):
+        return self._photo_verifier
+
+    @Property(str, notify=changed)
+    def photoStatus(self):
+        return self._photo_status
 
     @Property(str, notify=animation_mode_changed)
     def animationMode(self):
@@ -73,7 +85,7 @@ class MissionController(QObject):
 
     @Slot(str, result=bool)
     def verifyAdminPin(self, pin):
-        if self.mobile or self._pin_attempts >= MAX_PIN_ATTEMPTS:
+        if self._pin_attempts >= MAX_PIN_ATTEMPTS:
             return False
         if pin == get_admin_pin():
             self._admin_unlocked = True
@@ -81,7 +93,13 @@ class MissionController(QObject):
             self.admin_changed.emit()
             return True
         self._pin_attempts += 1
+        self.admin_changed.emit()
         return False
+
+    @Slot()
+    def lockAdmin(self):
+        self._admin_unlocked = False
+        self.admin_changed.emit()
 
     @Property(str, notify=changed)
     def today(self):
@@ -175,6 +193,7 @@ class MissionController(QObject):
             self._today = current
             self._month = current.replace(day=1)
             self._daily = {}
+            self._photo_status = ""
         try:
             records = list_records()
             catalog = [
@@ -222,19 +241,46 @@ class MissionController(QObject):
         self.refresh()
         return bool(self._daily)
 
-    @Slot()
-    def complete(self):
-        if self._today != date.today():
+    @Slot(QUrl)
+    def verifyPhoto(self, source):
+        self._submit_photo(source)
+
+    @Slot(str)
+    def verifyCapture(self, path):
+        if path and Path(path).resolve() == Path(self._photo_verifier.capturePath()).resolve():
+            self._submit_photo(QUrl.fromLocalFile(path), capture=True)
+
+    def _submit_photo(self, source, *, capture=False):
+        try:
+            if not self._photo_verifier.busy and self._today == date.today() and not self._daily.get("completed"):
+                draw = load_draw(self._today)
+                if draw is not None:
+                    self._photo_status = ""
+                    self._photo_verifier.propose(draw, source, capture=capture)
+                    return
+        except (sqlite3.Error, OSError, HistoryFormatError):
+            self._photo_status = "미션 기록을 읽을 수 없어요."
+        if capture:
+            self._photo_verifier.discardCapture(source.toLocalFile())
+        self.changed.emit()
+
+    def _photo_finished(self, draw, verdict, reason):
+        if draw.date != date.today():
             self.refresh()
             return
-        try:
-            draw = load_draw(self._today)
-            if draw is not None:
+        if verdict == "completed":
+            try:
+                if load_draw(draw.date) != draw:
+                    return
                 mark_completed(draw)
-        except (sqlite3.Error, OSError, HistoryFormatError):
-            self._set_error("완료 기록을 저장할 수 없습니다. 다시 시도해 주세요.")
+            except (sqlite3.Error, OSError, HistoryFormatError):
+                self._photo_status = "완료 판정은 받았지만 기록을 저장하지 못했어요."
+            else:
+                self._photo_status = reason or "사진 인증을 완료했어요."
+            self.refresh()
             return
-        self.refresh()
+        self._photo_status = reason or "사진에서 완료를 확인하지 못했어요."
+        self.changed.emit()
 
     @Slot(int)
     def changeMonth(self, offset):
@@ -246,6 +292,8 @@ class MissionController(QObject):
 
 def create_window(controller):
     engine = QQmlApplicationEngine()
+    if controller.parent() is None:
+        controller.setParent(engine)
     engine.setInitialProperties({"controller": controller})
     engine.load(Path(__file__).with_name("Main.qml"))
     return engine
