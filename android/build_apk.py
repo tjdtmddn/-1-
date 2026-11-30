@@ -13,6 +13,8 @@ from zipfile import ZipFile
 
 ANDROID = Path(__file__).resolve().parent
 PROJECT = ANDROID.parent
+MULTIMEDIA_JAR = "PySide6/jar/Qt6AndroidMultimedia.jar"
+MULTIMEDIA_ANDROID_CLASS = b"Lorg/qtproject/qt/android/multimedia/QtAudioDeviceManager;"
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
@@ -63,7 +65,7 @@ def parse_args():
     return args
 
 
-def configure_buildozer(spec: Path) -> None:
+def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     versions = run_path(str(PROJECT / "app_version.py"))
     config = ConfigParser(interpolation=None)
     if not config.read(spec, encoding="utf-8") or not config.has_section("app"):
@@ -75,6 +77,15 @@ def configure_buildozer(spec: Path) -> None:
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
+    # Qt's Android deploy tool may omit this JAR even when Multimedia is selected.
+    # The multimedia native library looks up its Java classes during startup.
+    jars = [item.strip() for item in app.get("android.add_jars", "").split(",") if item.strip()]
+    if not any(Path(item).name == Path(MULTIMEDIA_JAR).name for item in jars):
+        with ZipFile(pyside_wheel) as wheel:
+            jar = spec.with_name(Path(MULTIMEDIA_JAR).name)
+            jar.write_bytes(wheel.read(MULTIMEDIA_JAR))
+        jars.append(jar.name)
+        app["android.add_jars"] = ", ".join(jars)
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
     for name in ("INTERNET", "CAMERA"):
@@ -108,7 +119,7 @@ def main() -> None:
         source = Path(temporary) / "src"
         stage_app(source)
         subprocess.run(command, cwd=source, check=True)
-        configure_buildozer(source / "buildozer.spec")
+        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve())
         buildozer = shutil.which("buildozer")
         if buildozer is None:
             raise RuntimeError("Buildozer was not installed in the active environment.")
@@ -120,6 +131,9 @@ def main() -> None:
         with ZipFile(bundles[0]) as bundle:
             if "AndroidManifest.xml" not in bundle.namelist() or bundle.testzip() is not None:
                 raise RuntimeError("The APK is incomplete.")
+            if not any(MULTIMEDIA_ANDROID_CLASS in bundle.read(name)
+                       for name in bundle.namelist() if name.endswith(".dex")):
+                raise RuntimeError("The APK is missing the Android multimedia classes.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)
