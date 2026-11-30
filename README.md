@@ -63,8 +63,19 @@ python android/build_apk.py \
 앱을 열면 최신 Android 배포를 비동기로 확인합니다. **설정 → 업데이트 확인**에서도 다시 확인할 수 있습니다. 새 버전이 있으면 **APK 받기**가 브라우저에서 배포 파일을 열고, 설치는 휴대폰의 Android 화면에서 승인합니다.
 
 1. `app_version.py`에서 `APP_VERSION`과 `ANDROID_VERSION_CODE`를 모두 올립니다. 후자는 이전 APK보다 큰 정수여야 합니다.
-2. `android/build_apk.py`로 APK를 만들고 기존 앱과 같은 서명 키를 사용합니다. 디버그 APK끼리 테스트할 때도 이전 APK를 만든 빌드 환경의 디버그 키를 계속 사용합니다.
-3. GitHub 저장소 `tjdtmddn/-1-`의 공개 Releases에 `android-v0.1.1`처럼 앱 버전과 일치하는 태그를 만들고, `daily-mission-android.apk`를 같은 이름으로 첨부합니다. 앱은 정식 배포에 업로드된 이 파일만 표시합니다.
+2. 위 빌드 명령에 `--release`를 추가해 `dist/daily-mission-android-unsigned.apk`를 만듭니다. GitHub의 `codex/android-release` 브랜치에 배포할 코드를 올리면 **Prepare Android Release APK**가 실행됩니다. 실행이 끝나면 `daily-mission-android-unsigned-arm64` 결과물에서 서명 전 APK를 받을 수 있습니다.
+3. Android SDK Build Tools의 `zipalign`과 `apksigner`로 APK를 정렬하고 서명합니다. 기존 설치를 업데이트하려면 이전에 배포한 APK와 같은 키를 사용합니다. 키와 암호는 저장소 밖에 보관하고 팀의 안전한 백업에 보존합니다.
+
+   ```bash
+   zipalign -P 16 -f 4 daily-mission-android-unsigned.apk daily-mission-aligned.apk
+   apksigner sign --ks /path/to/daily-mission-release.p12 --ks-key-alias daily-mission \
+     --out daily-mission-android.apk daily-mission-aligned.apk
+   apksigner verify --print-certs daily-mission-android.apk
+   ```
+
+4. GitHub 저장소 `tjdtmddn/-1-`의 Releases에서 앱 버전과 일치하는 `android-v0.1.1` 태그를 선택하고 **서명된** `daily-mission-android.apk`를 첨부합니다. 릴리즈를 정식 공개하면 이전 버전 앱에서 업데이트를 찾을 수 있습니다.
+
+0.1.0 테스트 APK는 임시 빌드 환경의 디버그 키로 서명됐습니다. 새 배포 키로 서명한 APK는 그 위에 설치할 수 없습니다. 0.1.0을 삭제하면 기기 안의 기록과 미션 설정이 지워집니다.
 
 ### 미션 관리 규칙
 

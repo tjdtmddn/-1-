@@ -1,4 +1,4 @@
-"""Stage shared desktop sources and build an Android debug APK with Qt for Python."""
+"""Stage shared desktop sources and build an Android APK with Qt for Python."""
 
 import argparse
 from configparser import ConfigParser
@@ -26,6 +26,7 @@ def stage_app(destination: Path) -> None:
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
+    shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
 
 
 def parse_args():
@@ -36,10 +37,14 @@ def parse_args():
     parser.add_argument("--wheel-shiboken", type=Path, help="Matching Shiboken Android wheel.")
     parser.add_argument("--sdk-path", type=Path, help="Android SDK directory.")
     parser.add_argument("--ndk-path", type=Path, help="Android NDK directory.")
-    parser.add_argument("--output", type=Path, default=PROJECT / "dist" / "daily-mission-android.apk")
+    parser.add_argument("--release", action="store_true", help="Build a release APK for signing.")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.prepare_only is not None:
         return args
+    if args.output is None:
+        filename = "daily-mission-android-unsigned.apk" if args.release else "daily-mission-android.apk"
+        args.output = PROJECT / "dist" / filename
 
     if sys.platform not in {"linux", "darwin"}:
         parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
@@ -68,6 +73,8 @@ def configure_buildozer(spec: Path) -> None:
     app["package.domain"] = versions["ANDROID_PACKAGE_DOMAIN"]
     app["version"] = versions["APP_VERSION"]
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
+    app["android.release_artifact"] = "apk"
+    app["icon.filename"] = "mission-icon.png"
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
     for name in ("INTERNET", "CAMERA"):
@@ -105,10 +112,11 @@ def main() -> None:
         buildozer = shutil.which("buildozer")
         if buildozer is None:
             raise RuntimeError("Buildozer was not installed in the active environment.")
-        subprocess.run([buildozer, "android", "debug"], cwd=source, check=True)
+        mode = "release" if args.release else "debug"
+        subprocess.run([buildozer, "android", mode], cwd=source, check=True)
         bundles = sorted(source.glob("*.apk"))
         if len(bundles) != 1:
-            raise RuntimeError(f"Expected one debug APK from Qt, found {len(bundles)}.")
+            raise RuntimeError(f"Expected one {mode} APK from Qt, found {len(bundles)}.")
         with ZipFile(bundles[0]) as bundle:
             if "AndroidManifest.xml" not in bundle.namelist() or bundle.testzip() is not None:
                 raise RuntimeError("The APK is incomplete.")
