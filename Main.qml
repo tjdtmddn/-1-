@@ -281,6 +281,51 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: animationSettings
+        objectName: "animationSettings"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, window.width - 38)
+        modal: true
+        title: "추첨 모션 설정"
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+        contentItem: ColumnLayout {
+            spacing: 8
+            ButtonGroup { id: animationOptions }
+            Repeater {
+                model: [
+                    { mode: "dice", label: "주사위 굴리기" },
+                    { mode: "ball", label: "공 뽑기" },
+                    { mode: "scratch", label: "복권 긁기" }
+                ]
+                delegate: RadioButton {
+                    required property var modelData
+                    objectName: "animation-" + modelData.mode
+                    ButtonGroup.group: animationOptions
+                    Layout.fillWidth: true
+                    text: modelData.label
+                    checked: controller.animationMode === modelData.mode
+                    onClicked: controller.setAnimationMode(modelData.mode)
+                }
+            }
+            PaperButton {
+                objectName: "closeAnimationSettings"
+                Layout.alignment: Qt.AlignRight
+                text: "닫기"
+                onClicked: animationSettings.close()
+            }
+        }
+    }
+
+    Connections {
+        target: controller
+        function onChanged() {
+            if (drawMotion.active && !controller.daily.missionId)
+                drawMotion.finish()
+        }
+    }
+
     Timer {
         interval: 15000
         repeat: true
@@ -295,6 +340,21 @@ ApplicationWindow {
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 120
+
+            PaperButton {
+                objectName: "animationSettingsButton"
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 8
+                anchors.rightMargin: 10
+                text: "설정"
+                fill: window.lilac
+                textColor: window.ink
+                padding: 5
+                implicitHeight: 30
+                font.pixelSize: 12
+                onClicked: animationSettings.open()
+            }
 
             Row {
                 id: brand
@@ -416,11 +476,11 @@ ApplicationWindow {
 
                     PaperHeading {
                         Layout.alignment: Qt.AlignHCenter
-                        title: controller.daily.missionId ? "오늘의 미션" : "난이도 선택"
+                        title: drawMotion.active ? "미션 추첨" : controller.daily.missionId ? "오늘의 미션" : "난이도 선택"
                     }
 
                     ColumnLayout {
-                        visible: !controller.daily.missionId
+                        visible: !controller.daily.missionId && !drawMotion.active
                         Layout.fillWidth: true
                         spacing: 8
                         ButtonGroup { id: difficultyGroup }
@@ -483,7 +543,10 @@ ApplicationWindow {
                             font.pixelSize: 17
                             text: "오늘의 미션 뽑기"
                             enabled: window.drawDifficulty.length > 0
-                            onClicked: controller.pick(window.drawDifficulty)
+                            onClicked: {
+                                if (controller.pick(window.drawDifficulty))
+                                    drawMotion.start(controller.animationMode)
+                            }
                         }
                         InkText {
                             Layout.fillWidth: true
@@ -494,8 +557,20 @@ ApplicationWindow {
                         }
                     }
 
+                    DrawAnimation {
+                        id: drawMotion
+                        Layout.fillWidth: true
+                        ink: window.ink
+                        plum: window.plum
+                        muted: window.muted
+                        lilac: window.lilac
+                        card: window.card
+                        edge: window.edge
+                        uiFont: window.uiFont
+                    }
+
                     ColumnLayout {
-                        visible: !!controller.daily.missionId
+                        visible: !!controller.daily.missionId && !drawMotion.active
                         Layout.fillWidth: true
                         spacing: 9
 

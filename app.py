@@ -4,7 +4,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -22,9 +22,15 @@ class MissionController(QObject):
     calendar_changed = Signal()
     catalog_changed = Signal()
     admin_changed = Signal()
+    animation_mode_changed = Signal()
+
+    ANIMATION_MODES = ("dice", "ball", "scratch")
 
     def __init__(self):
         super().__init__()
+        self._settings = QSettings("DailyMission", "DailyMission")
+        stored_mode = self._settings.value("draw/animation", "dice", type=str)
+        self._animation_mode = stored_mode if stored_mode in self.ANIMATION_MODES else "dice"
         self._today = date.today()
         self._month = self._today.replace(day=1)
         self._daily = {}
@@ -35,6 +41,17 @@ class MissionController(QObject):
         self._admin_unlocked = False
         self._pin_attempts = 0
         self.refresh()
+
+    @Property(str, notify=animation_mode_changed)
+    def animationMode(self):
+        return self._animation_mode
+
+    @Slot(str)
+    def setAnimationMode(self, mode):
+        if mode in self.ANIMATION_MODES and mode != self._animation_mode:
+            self._settings.setValue("draw/animation", mode)
+            self._animation_mode = mode
+            self.animation_mode_changed.emit()
 
     @Property(bool, notify=admin_changed)
     def adminUnlocked(self):
@@ -175,24 +192,25 @@ class MissionController(QObject):
         if self._today != date.today():
             self.refresh()
 
-    @Slot(str)
+    @Slot(str, result=bool)
     def pick(self, difficulty):
         if self._today != date.today():
             self.refresh()
-            return
-        if difficulty not in DIFFICULTIES:
-            return
+            return False
+        if self._daily or difficulty not in DIFFICULTIES:
+            return False
         try:
             mission = draw_mission(active_missions(), difficulty)
             save_draw(DailyDraw(self._today, mission))
         except (sqlite3.Error, OSError, HistoryFormatError):
             self._set_error("오늘의 미션을 저장할 수 없습니다. 다시 시도해 주세요.")
-            return
+            return False
         except ValueError:
             self.refresh()
             self._set_error("이 난이도에 활성 미션이 없습니다.")
-            return
+            return False
         self.refresh()
+        return bool(self._daily)
 
     @Slot()
     def complete(self):
