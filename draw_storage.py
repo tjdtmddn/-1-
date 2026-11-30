@@ -10,7 +10,20 @@ from mission_history import MissionStore
 from missions import MISSIONS, Mission
 
 
-APP_DIRECTORY = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+def _application_directory() -> Path:
+    if sys.platform == "android":
+        from PySide6.QtCore import QStandardPaths
+
+        location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        if not location:
+            raise RuntimeError("안드로이드 앱 저장 공간을 찾을 수 없습니다.")
+        directory = Path(location)
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+    return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+
+
+APP_DIRECTORY = _application_directory()
 DEFAULT_DB_PATH = APP_DIRECTORY / "daily_missions.sqlite3"
 DEFAULT_HISTORY_NAME = "mission_data.json"
 

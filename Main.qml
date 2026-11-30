@@ -1,30 +1,39 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 
 ApplicationWindow {
     id: window
     required property QtObject controller
-    readonly property color paper: "#fcf4e9"
+    readonly property color paper: mobile ? "#fffbff" : "#fcf4e9"
     readonly property color ink: "#3d1835"
     readonly property color plum: "#692d70"
     readonly property color muted: "#765d70"
-    readonly property color lilac: "#f1def3"
-    readonly property color card: "#fff9f0"
-    readonly property color edge: "#c4a995"
+    readonly property color lilac: mobile ? "#f0e0f8" : "#f1def3"
+    readonly property color card: mobile ? "#faf3fb" : "#fff9f0"
+    readonly property color edge: mobile ? "#ddd0df" : "#c4a995"
     readonly property color leaf: "#aaba7c"
     readonly property color green: "#dce5ba"
     readonly property color rose: "#af5264"
-    readonly property string uiFont: "Malgun Gothic"
+    readonly property bool mobile: controller.mobile
+    readonly property bool useRail: mobile && screenLayout.width >= 600 && screenLayout.height >= 480
+    readonly property int railWidth: useRail ? 88 : 0
+    readonly property real bodyWidth: Math.max(0, screenLayout.width - railWidth)
+    readonly property real bodyGutter: mobile ? Math.max(bodyWidth < 360 ? 12 : 16, (bodyWidth - 680) / 2) : 21
+    readonly property var visibleMissions: mobile ? controller.catalog.filter(mission => mission.active) : controller.catalog
+    readonly property string uiFont: mobile ? "sans-serif" : "Malgun Gothic"
     property string selectedDifficulty: ""
     property string calendarSelection: ""
+    property bool showUpdateBanner: false
+    property bool updateLinkError: false
     readonly property string drawDifficulty: controller.availableDifficulties.includes(selectedDifficulty)
         ? selectedDifficulty : (controller.availableDifficulties[0] || "")
 
-    width: 490
-    height: 602
-    minimumWidth: 390
-    minimumHeight: 480
+    width: mobile ? Screen.width : 490
+    height: mobile ? Screen.height : 602
+    minimumWidth: mobile ? 0 : 390
+    minimumHeight: mobile ? 0 : 480
     visible: true
     title: "하루 랜덤 미션"
     color: paper
@@ -41,7 +50,7 @@ ApplicationWindow {
         id: button
         property color fill: window.plum
         property color textColor: "white"
-        implicitHeight: 45
+        implicitHeight: window.mobile ? 48 : 45
         padding: 9
         font.family: window.uiFont
         font.pixelSize: 15
@@ -54,7 +63,7 @@ ApplicationWindow {
             horizontalAlignment: Text.AlignHCenter
         }
         background: Rectangle {
-            radius: 9
+            radius: window.mobile ? height / 2 : 9
             color: button.enabled ? button.down ? Qt.darker(button.fill, 1.14)
                 : button.hovered ? Qt.darker(button.fill, 1.06) : button.fill : window.green
             border.color: button.visualFocus ? window.ink : "transparent"
@@ -65,10 +74,11 @@ ApplicationWindow {
     component PaperHeading: Item {
         id: heading
         property string title
-        implicitWidth: caption.implicitWidth + 86
-        implicitHeight: 39
+        implicitWidth: caption.implicitWidth + (window.mobile ? 0 : 86)
+        implicitHeight: window.mobile ? 35 : 39
         Doodle {
             anchors.fill: parent
+            visible: !window.mobile
             kind: "heading"
         }
         InkText {
@@ -288,7 +298,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: "추첨 모션 설정"
+        title: window.mobile ? "설정" : "추첨 모션 설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
@@ -309,6 +319,62 @@ ApplicationWindow {
                     onClicked: controller.setAnimationMode(modelData.mode)
                 }
             }
+            ColumnLayout {
+                visible: window.mobile
+                Layout.fillWidth: true
+                spacing: 6
+                InkText {
+                    Layout.fillWidth: true
+                    text: "앱 버전 " + controller.updater.currentVersion
+                    font.bold: true
+                }
+                InkText {
+                    objectName: "updateStatus"
+                    visible: text.length > 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: window.muted
+                    text: {
+                        switch (controller.updater.state) {
+                        case "checking": return "업데이트를 확인하고 있어요."
+                        case "current": return "최신 버전입니다."
+                        case "available": return controller.updater.availableVersion + " 버전을 받을 수 있어요."
+                        case "unpublished": return "아직 공개된 안드로이드 업데이트가 없어요."
+                        case "error": return "업데이트를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
+                        default: return ""
+                        }
+                    }
+                }
+                InkText {
+                    visible: window.updateLinkError
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: window.rose
+                    text: "다운로드 링크를 열지 못했어요."
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: childrenRect.height
+                    spacing: 6
+                    PaperButton {
+                        objectName: "checkAndroidUpdate"
+                        text: "업데이트 확인"
+                        fill: window.lilac
+                        textColor: window.ink
+                        enabled: controller.updater.state !== "checking"
+                        onClicked: controller.updater.check()
+                    }
+                    PaperButton {
+                        objectName: "downloadAndroidUpdate"
+                        visible: !!controller.updater.availableVersion
+                        text: "APK 받기"
+                        onClicked: {
+                            window.updateLinkError = false
+                            controller.updater.openDownload()
+                        }
+                    }
+                }
+            }
             PaperButton {
                 objectName: "closeAnimationSettings"
                 Layout.alignment: Qt.AlignRight
@@ -326,6 +392,19 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: controller.updater
+        function onUpdateAvailable() { window.showUpdateBanner = true }
+        function onDownloadFailed() { window.updateLinkError = true }
+    }
+
+    Timer {
+        interval: 900
+        running: window.mobile
+        repeat: false
+        onTriggered: controller.updater.check()
+    }
+
     Timer {
         interval: 15000
         repeat: true
@@ -334,10 +413,69 @@ ApplicationWindow {
     }
 
     ColumnLayout {
+        id: screenLayout
         anchors.fill: parent
         spacing: 0
 
+        Rectangle {
+            id: mobileAppBar
+            objectName: "mobileAppBar"
+            visible: window.mobile
+            Layout.fillWidth: true
+            Layout.preferredHeight: 64
+            color: window.paper
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 12
+                spacing: 10
+
+                Doodle {
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 46
+                    Layout.alignment: Qt.AlignVCenter
+                    kind: "dice"
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 1
+
+                    InkText {
+                        Layout.fillWidth: true
+                        text: window.title
+                        font.pixelSize: window.bodyWidth < 340 ? 18 : 21
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                    InkText {
+                        Layout.fillWidth: true
+                        text: controller.today
+                        color: window.muted
+                        font.pixelSize: 12
+                    }
+                }
+                PaperButton {
+                    objectName: "mobileSettingsButton"
+                    Layout.minimumWidth: 52
+                    text: "설정"
+                    fill: "transparent"
+                    textColor: window.plum
+                    onClicked: animationSettings.open()
+                }
+            }
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: window.edge
+            }
+        }
+
         Item {
+            visible: !window.mobile
             Layout.fillWidth: true
             Layout.preferredHeight: 120
 
@@ -365,7 +503,7 @@ ApplicationWindow {
                 InkText {
                     text: "하루 랜덤 미션"
                     height: 49
-                    font.pixelSize: 31
+                    font.pixelSize: window.mobile && window.width < 380 ? 24 : 31
                     font.bold: true
                     font.letterSpacing: -0.6
                     Doodle {
@@ -405,6 +543,7 @@ ApplicationWindow {
         TabBar {
             id: tabs
             property int catalogUnlockIndex: -1
+            visible: !window.mobile
             Layout.fillWidth: true
             Layout.leftMargin: 21
             Layout.rightMargin: 21
@@ -412,7 +551,7 @@ ApplicationWindow {
             spacing: 5
             background: Item {}
             onCurrentIndexChanged: {
-                if (currentIndex === 1 && !controller.adminUnlocked) {
+                if (currentIndex === 1 && !window.mobile && !controller.adminUnlocked) {
                     currentIndex = catalogUnlockIndex >= 0 ? catalogUnlockIndex : 0
                     pinDialog.openForCatalog()
                 } else {
@@ -422,7 +561,7 @@ ApplicationWindow {
             }
 
             Repeater {
-                model: ["오늘의 미션", "미션관리", "기록"]
+                model: ["오늘의 미션", window.mobile ? "미션 목록" : "미션관리", "기록"]
                 delegate: TabButton {
                     id: tab
                     required property string modelData
@@ -452,6 +591,7 @@ ApplicationWindow {
             visible: controller.error.length > 0
             Layout.fillWidth: true
             Layout.margins: 13
+            Layout.leftMargin: 13 + window.railWidth
             InkText {
                 Layout.fillWidth: true
                 text: controller.error
@@ -461,11 +601,57 @@ ApplicationWindow {
             PaperButton { text: "다시 시도"; onClicked: controller.refresh() }
         }
 
+        Rectangle {
+            objectName: "androidUpdateBanner"
+            visible: window.mobile && window.showUpdateBanner && !!controller.updater.availableVersion
+            Layout.fillWidth: true
+            Layout.leftMargin: window.bodyGutter + window.railWidth
+            Layout.rightMargin: window.bodyGutter
+            Layout.topMargin: 8
+            implicitHeight: updateBannerContent.implicitHeight + 16
+            color: window.lilac
+            radius: 12
+
+            ColumnLayout {
+                id: updateBannerContent
+                width: parent.width - 20
+                anchors.centerIn: parent
+                spacing: 2
+                InkText {
+                    Layout.fillWidth: true
+                    text: window.updateLinkError ? "다운로드 링크를 열지 못했어요."
+                                                : controller.updater.availableVersion + " 버전이 나왔어요."
+                    wrapMode: Text.Wrap
+                    font.bold: true
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignRight
+                    PaperButton {
+                        text: "나중에"
+                        fill: "transparent"
+                        textColor: window.plum
+                        onClicked: window.showUpdateBanner = false
+                    }
+                    PaperButton {
+                        objectName: "bannerDownloadUpdate"
+                        text: "APK 받기"
+                        onClicked: {
+                            window.updateLinkError = false
+                            controller.updater.openDownload()
+                        }
+                    }
+                }
+            }
+        }
+
         StackLayout {
+            objectName: "missionPages"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: 21
-            Layout.topMargin: 16
+            Layout.leftMargin: window.bodyGutter + window.railWidth
+            Layout.rightMargin: window.bodyGutter
+            Layout.topMargin: window.mobile ? 12 : 16
+            Layout.bottomMargin: window.mobile ? 10 : 21
             currentIndex: tabs.currentIndex
 
             PageScroll {
@@ -475,7 +661,7 @@ ApplicationWindow {
                     spacing: 10
 
                     PaperHeading {
-                        Layout.alignment: Qt.AlignHCenter
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: drawMotion.active ? "미션 추첨" : controller.daily.missionId ? "오늘의 미션" : "난이도 선택"
                     }
 
@@ -641,23 +827,24 @@ ApplicationWindow {
                     width: parent.width
                     spacing: 9
                     PaperHeading {
-                        Layout.alignment: Qt.AlignHCenter
-                        title: "미션 관리"
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
+                        title: window.mobile ? "미션 목록" : "미션 관리"
                     }
                     PaperButton {
                         objectName: "addMissionButton"
+                        visible: !window.mobile
                         Layout.alignment: Qt.AlignRight
                         text: "미션 추가"
                         onClicked: missionEditor.openFor(null)
                     }
                     InkText {
-                        visible: controller.catalog.length === 0
+                        visible: window.visibleMissions.length === 0
                         Layout.alignment: Qt.AlignHCenter
                         text: "등록된 미션이 없어요."
                         color: window.muted
                     }
                     Repeater {
-                        model: controller.catalog
+                        model: window.visibleMissions
                         delegate: Rectangle {
                             id: entry
                             required property var modelData
@@ -682,13 +869,14 @@ ApplicationWindow {
                                         font.bold: true
                                     }
                                     InkText {
-                                        text: entry.modelData.difficulty + (entry.modelData.active ? " · 활성" : " · 비활성")
+                                        text: entry.modelData.difficulty + (window.mobile ? "" : (entry.modelData.active ? " · 활성" : " · 비활성"))
                                         color: entry.modelData.active ? window.plum : window.muted
                                         font.pixelSize: 12
                                     }
                                 }
                                 PaperButton {
                                     objectName: "edit-" + entry.modelData.missionId
+                                    visible: !window.mobile
                                     text: "수정"
                                     implicitHeight: 34
                                     fill: window.lilac
@@ -697,6 +885,7 @@ ApplicationWindow {
                                 }
                                 PaperButton {
                                     objectName: "delete-" + entry.modelData.missionId
+                                    visible: !window.mobile
                                     text: "삭제"
                                     implicitHeight: 34
                                     fill: window.lilac
@@ -715,7 +904,7 @@ ApplicationWindow {
                     width: parent.width
                     spacing: 10
                     PaperHeading {
-                        Layout.alignment: Qt.AlignHCenter
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: "날짜별 미션 기록"
                     }
 
@@ -736,8 +925,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 PaperButton {
                                     objectName: "previousMonth"
-                                    Layout.preferredWidth: 36
-                                    implicitHeight: 33
+                                    Layout.preferredWidth: window.mobile ? 48 : 36
+                                    implicitHeight: window.mobile ? 48 : 33
                                     text: "‹"
                                     fill: window.lilac
                                     textColor: window.ink
@@ -752,8 +941,8 @@ ApplicationWindow {
                                 }
                                 PaperButton {
                                     objectName: "nextMonth"
-                                    Layout.preferredWidth: 36
-                                    implicitHeight: 33
+                                    Layout.preferredWidth: window.mobile ? 48 : 36
+                                    implicitHeight: window.mobile ? 48 : 33
                                     text: "›"
                                     fill: window.lilac
                                     textColor: window.ink
@@ -785,7 +974,7 @@ ApplicationWindow {
                                         required property var modelData
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 1
-                                        Layout.preferredHeight: 24
+                                        Layout.preferredHeight: window.mobile ? 42 : 24
                                         objectName: "history-day-" + modelData.date
                                         enabled: !!modelData.date
                                         padding: 0
@@ -825,15 +1014,21 @@ ApplicationWindow {
                         color: window.muted
                     }
 
-                    RowLayout {
+                    GridLayout {
+                        id: historyGrid
+                        objectName: "historyGrid"
                         visible: controller.records.length > 0 || !!window.calendarSelection
                         Layout.fillWidth: true
-                        spacing: 9
+                        columns: window.mobile && width < 410 ? 1 : 2
+                        rowSpacing: 9
+                        columnSpacing: 9
                         ListView {
                             id: recordList
                             objectName: "recordList"
+                            visible: controller.records.length > 0
+                            Layout.fillWidth: historyGrid.columns === 1
                             Layout.preferredWidth: 146
-                            Layout.preferredHeight: 108
+                            Layout.preferredHeight: window.mobile ? Math.min(142, count * 49 - 3) : 108
                             clip: true
                             spacing: 3
                             model: controller.records
@@ -841,8 +1036,8 @@ ApplicationWindow {
                                 required property var modelData
                                 required property int index
                                 width: ListView.view.width
-                                implicitHeight: 32
-                                font.pixelSize: 11
+                                implicitHeight: window.mobile ? 46 : 32
+                                font.pixelSize: window.mobile ? 13 : 11
                                 text: modelData.date + (modelData.completed ? "  완료" : "  미완료")
                                 fill: recordList.currentIndex === index ? window.plum : window.lilac
                                 textColor: recordList.currentIndex === index ? "white" : window.ink
@@ -859,11 +1054,12 @@ ApplicationWindow {
                                 ? controller.records.find(record => record.date === window.calendarSelection)
                                 : controller.records[recordList.currentIndex] || controller.records[0]
                             Layout.fillWidth: true
-                            Layout.minimumHeight: 108
-                            radius: 9
+                            Layout.minimumHeight: window.mobile ? Math.max(108, recordCopy.implicitHeight + 24) : 108
+                            radius: window.mobile ? 16 : 9
                             color: window.card
                             border.color: window.edge
                             ColumnLayout {
+                                id: recordCopy
                                 width: parent.width - 20
                                 anchors.centerIn: parent
                                 spacing: 4
@@ -895,5 +1091,35 @@ ApplicationWindow {
                 }
             }
         }
+
+        MobileNavigation {
+            objectName: "mobileNavigationBar"
+            visible: window.mobile && !window.useRail
+            Layout.fillWidth: true
+            selected: tabs.currentIndex
+            color: window.card
+            textColor: window.plum
+            muted: window.muted
+            indicator: window.lilac
+            divider: window.edge
+            onNavigationRequested: index => tabs.currentIndex = index
+        }
+    }
+
+    MobileNavigation {
+        objectName: "mobileNavigationRail"
+        visible: window.useRail
+        rail: true
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.topMargin: mobileAppBar.height
+        anchors.bottom: parent.bottom
+        selected: tabs.currentIndex
+        color: window.card
+        textColor: window.plum
+        muted: window.muted
+        indicator: window.lilac
+        divider: window.edge
+        onNavigationRequested: index => tabs.currentIndex = index
     }
 }
