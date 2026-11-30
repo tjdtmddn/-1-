@@ -1,0 +1,119 @@
+"""Stage shared desktop sources and build an Android debug APK with Qt for Python."""
+
+import argparse
+from configparser import ConfigParser
+from runpy import run_path
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+ANDROID = Path(__file__).resolve().parent
+PROJECT = ANDROID.parent
+APP_FILES = (
+    "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
+    "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
+    "MobileNavigation.qml", "app_updates.py", "app_version.py",
+)
+
+
+def stage_app(destination: Path) -> None:
+    destination.mkdir(parents=True, exist_ok=False)
+    for filename in APP_FILES:
+        shutil.copy2(PROJECT / filename, destination / filename)
+    shutil.copy2(ANDROID / "main.py", destination / "main.py")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare-only", type=Path, metavar="DIRECTORY",
+                        help="Copy the Android source set into a new directory without building.")
+    parser.add_argument("--wheel-pyside", type=Path, help="Qt for Python Android wheel.")
+    parser.add_argument("--wheel-shiboken", type=Path, help="Matching Shiboken Android wheel.")
+    parser.add_argument("--sdk-path", type=Path, help="Android SDK directory.")
+    parser.add_argument("--ndk-path", type=Path, help="Android NDK directory.")
+    parser.add_argument("--output", type=Path, default=PROJECT / "dist" / "daily-mission-android.apk")
+    args = parser.parse_args()
+    if args.prepare_only is not None:
+        return args
+
+    if sys.platform not in {"linux", "darwin"}:
+        parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
+    if shutil.which("pyside6-android-deploy") is None:
+        parser.error("Install PySide6 in the active build environment first.")
+    for name in ("wheel_pyside", "wheel_shiboken"):
+        wheel = getattr(args, name)
+        if wheel is None or not wheel.is_file() or not wheel.name.endswith(".whl"):
+            parser.error(f"--{name.replace('_', '-')} needs the path to an Android wheel.")
+    for name in ("sdk_path", "ndk_path"):
+        path = getattr(args, name)
+        if path is not None and not path.is_dir():
+            parser.error(f"--{name.replace('_', '-')} needs an existing directory.")
+    if args.output.suffix.lower() != ".apk" or args.output.exists():
+        parser.error("--output must name a new .apk file.")
+    return args
+
+
+def configure_buildozer(spec: Path) -> None:
+    versions = run_path(str(PROJECT / "app_version.py"))
+    config = ConfigParser(interpolation=None)
+    if not config.read(spec, encoding="utf-8") or not config.has_section("app"):
+        raise RuntimeError("Qt did not create buildozer.spec.")
+    app = config["app"]
+    app["package.name"] = versions["ANDROID_PACKAGE_NAME"]
+    app["package.domain"] = versions["ANDROID_PACKAGE_DOMAIN"]
+    app["version"] = versions["APP_VERSION"]
+    app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
+    permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
+    permissions = [permission for permission in permissions if permission]
+    if not {"INTERNET", "android.permission.INTERNET"}.intersection(permissions):
+        permissions.append("android.permission.INTERNET")
+    app["android.permissions"] = ", ".join(permissions)
+    with spec.open("w", encoding="utf-8") as file:
+        config.write(file)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.prepare_only is not None:
+        stage_app(args.prepare_only)
+        print(args.prepare_only.resolve())
+        return
+
+    deploy = shutil.which("pyside6-android-deploy")
+    command = [
+        deploy, "--name", "DailyMission",
+        "--wheel-pyside", str(args.wheel_pyside.resolve()),
+        "--wheel-shiboken", str(args.wheel_shiboken.resolve()),
+        "--extra-modules", "QuickControls2,Network", "--init", "--keep-deployment-files",
+    ]
+    for option, path in (("--sdk-path", args.sdk_path), ("--ndk-path", args.ndk_path)):
+        if path is not None:
+            command.extend((option, str(path.resolve())))
+
+    with TemporaryDirectory(prefix="daily-mission-android-") as temporary:
+        source = Path(temporary) / "src"
+        stage_app(source)
+        subprocess.run(command, cwd=source, check=True)
+        configure_buildozer(source / "buildozer.spec")
+        buildozer = shutil.which("buildozer")
+        if buildozer is None:
+            raise RuntimeError("Buildozer was not installed in the active environment.")
+        subprocess.run([buildozer, "android", "debug"], cwd=source, check=True)
+        bundles = sorted(source.glob("*.apk"))
+        if len(bundles) != 1:
+            raise RuntimeError(f"Expected one debug APK from Qt, found {len(bundles)}.")
+        with ZipFile(bundles[0]) as bundle:
+            if "AndroidManifest.xml" not in bundle.namelist() or bundle.testzip() is not None:
+                raise RuntimeError("The APK is incomplete.")
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with bundles[0].open("rb") as built, args.output.open("xb") as destination:
+            shutil.copyfileobj(built, destination)
+        print(args.output.resolve())
+
+
+if __name__ == "__main__":
+    main()

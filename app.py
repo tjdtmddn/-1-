@@ -9,6 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from app_updates import AndroidUpdater
 from draw import draw_mission
 from draw_storage import DailyDraw, list_records, load_draw, mark_completed, save_draw
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
@@ -28,6 +29,7 @@ class MissionController(QObject):
 
     def __init__(self):
         super().__init__()
+        self._updater = AndroidUpdater(self.mobile, self)
         self._settings = QSettings("DailyMission", "DailyMission")
         stored_mode = self._settings.value("draw/animation", "dice", type=str)
         self._animation_mode = stored_mode if stored_mode in self.ANIMATION_MODES else "dice"
@@ -41,6 +43,14 @@ class MissionController(QObject):
         self._admin_unlocked = False
         self._pin_attempts = 0
         self.refresh()
+
+    @Property(bool, constant=True)
+    def mobile(self):
+        return sys.platform == "android"
+
+    @Property(QObject, constant=True)
+    def updater(self):
+        return self._updater
 
     @Property(str, notify=animation_mode_changed)
     def animationMode(self):
@@ -63,7 +73,7 @@ class MissionController(QObject):
 
     @Slot(str, result=bool)
     def verifyAdminPin(self, pin):
-        if self._pin_attempts >= MAX_PIN_ATTEMPTS:
+        if self.mobile or self._pin_attempts >= MAX_PIN_ATTEMPTS:
             return False
         if pin == get_admin_pin():
             self._admin_unlocked = True
@@ -242,7 +252,7 @@ def create_window(controller):
 
 
 def main():
-    application = QGuiApplication(sys.argv)
+    application = QGuiApplication.instance() or QGuiApplication(sys.argv)
     QQuickStyle.setStyle("Basic")
     controller = MissionController()
     engine = create_window(controller)

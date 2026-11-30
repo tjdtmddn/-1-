@@ -34,6 +34,31 @@ python app.py
 
 PIN은 공백 없이 숫자 4~8자리여야 합니다. 유효하지 않은 값은 기본 PIN으로 대체됩니다. PIN은 계속 틀리면 현재 앱 세션에서 추가 시도가 차단되며, 앱을 다시 시작하면 인증을 다시 확인합니다.
 
+### 안드로이드 개발용 APK
+
+안드로이드 화면에서는 오늘의 미션을 추첨하고, 미션 목록을 PIN 없이 열어 볼 수 있습니다. 휴대폰의 좁은 화면에서는 하단 탭을 표시하고, 충분히 넓고 높은 화면에서는 왼쪽 탐색 메뉴로 전환합니다. 화면 크기가 바뀌면 본문 여백과 기록 카드 배치도 함께 조정됩니다. 주사위, 공 뽑기, 복권 긁기와 완료·기록 화면도 같은 Qt Quick 화면을 사용합니다. 미션 목록 편집은 데스크톱 앱의 관리자 기능이며, 안드로이드 버전의 기록은 기기 안의 앱 전용 저장 공간에 저장됩니다. 카메라와 사진 자동 판정은 이 버전에 포함되어 있지 않습니다.
+
+실제 APK 빌드는 Linux 또는 macOS에서 진행합니다. Windows에서는 WSL에 Linux 배포판을 설치한 환경을 사용할 수 있습니다. Linux의 가상 환경에 `PySide6==6.12.0`을 설치하고, [Qt 안드로이드 배포 문서](https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html)에 맞는 JDK, SDK, NDK와 같은 버전의 Android용 PySide6 및 Shiboken6 휠을 준비합니다. 아래는 ARM64 휴대폰용 예시입니다.
+
+```bash
+python -m pip install "PySide6==6.12.0"
+python android/build_apk.py \
+  --wheel-pyside /path/to/pyside6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl \
+  --wheel-shiboken /path/to/shiboken6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl \
+  --sdk-path /path/to/android-sdk \
+  --ndk-path /path/to/android-ndk
+```
+
+빌드가 완료되면 `dist/daily-mission-android.apk`가 생성됩니다. 이 파일은 기기 테스트용 디버그 APK입니다. 배포 소스에는 팀원의 예시 기록, 로컬 미션 데이터베이스, Windows 실행 파일이 포함되지 않습니다. 빌드 없이 배포할 소스만 확인하려면 `python android/build_apk.py --prepare-only 새_폴더`를 실행합니다.
+
+### 안드로이드 업데이트 배포
+
+앱을 열면 최신 Android 배포를 비동기로 확인합니다. **설정 → 업데이트 확인**에서도 다시 확인할 수 있습니다. 새 버전이 있으면 **APK 받기**가 브라우저에서 배포 파일을 열고, 설치는 휴대폰의 Android 화면에서 승인합니다.
+
+1. `app_version.py`에서 `APP_VERSION`과 `ANDROID_VERSION_CODE`를 모두 올립니다. 후자는 이전 APK보다 큰 정수여야 합니다.
+2. `android/build_apk.py`로 APK를 만들고 기존 앱과 같은 서명 키를 사용합니다. 디버그 APK끼리 테스트할 때도 이전 APK를 만든 빌드 환경의 디버그 키를 계속 사용합니다.
+3. GitHub 저장소 `tjdtmddn/-1-`의 공개 Releases에 `android-v0.1.1`처럼 앱 버전과 일치하는 태그를 만들고, `daily-mission-android.apk`를 같은 이름으로 첨부합니다. 앱은 정식 배포에 업로드된 이 파일만 표시합니다.
+
 ### 미션 관리 규칙
 
 - 미션 내용은 공백을 정리한 뒤 1~120자로 제한됩니다.
