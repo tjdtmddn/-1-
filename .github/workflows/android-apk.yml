@@ -31,7 +31,9 @@ jobs:
           echo "$RUNNER_TEMP/qt-python/bin" >> "$GITHUB_PATH"
       - name: Prepare Android SDK and wheels
         run: |
-          sdkmanager --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           wheels="$RUNNER_TEMP/qt-android-wheels"
           mkdir -p "$wheels"
           base="https://download.qt.io/official_releases/QtForPython"
