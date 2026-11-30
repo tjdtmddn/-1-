@@ -32,6 +32,7 @@ jobs:
           requirements=$("$qt_python" -c 'from pathlib import Path; import PySide6; print(Path(PySide6.__file__).parent / "scripts" / "requirements-android.txt")')
           "$qt_python" -m pip install -r "$requirements"
           echo "$RUNNER_TEMP/qt-python/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/qt-python" >> "$GITHUB_ENV"
       - name: Prepare Android SDK and wheels
         run: |
           sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
