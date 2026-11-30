@@ -37,6 +37,10 @@ jobs:
         run: |
           sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
           test -x "$sdkmanager"
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          if ! test -x "$ANDROID_HOME/tools/bin/sdkmanager"; then
+            ln -s "$sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
+          fi
           "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           wheels="$RUNNER_TEMP/qt-android-wheels"
           mkdir -p "$wheels"
