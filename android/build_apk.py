@@ -26,6 +26,7 @@ def stage_app(destination: Path) -> None:
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
+    shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
 
 
 def parse_args():
@@ -73,6 +74,7 @@ def configure_buildozer(spec: Path) -> None:
     app["version"] = versions["APP_VERSION"]
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
     app["android.release_artifact"] = "apk"
+    app["icon.filename"] = "mission-icon.png"
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
     for name in ("INTERNET", "CAMERA"):
