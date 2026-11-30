@@ -1,0 +1,17 @@
+{
+  "teams": {
+    "a3a8578f14594092bdcf56e5f1e6ced6": {
+      "name": "예시",
+      "invite_code": "53E84763",
+      "member_count": 1
+    }
+  },
+  "records": {
+    "2026-11-30": {
+      "a3a8578f14594092bdcf56e5f1e6ced6": {
+        "mission": "책 10쪽 읽기",
+        "completed": false
+      }
+    }
+  }
+}

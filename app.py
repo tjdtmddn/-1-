@@ -6,6 +6,9 @@ from datetime import date
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from monthly_history import MonthlyMissionHistory
+from team_missions import TeamMissionTab
+
 
 MISSIONS = (
     "물 한 컵 더 마시기",
@@ -93,8 +96,14 @@ class MissionApp:
         self.tabs = ttk.Notebook(root)
         self.today_tab = ttk.Frame(self.tabs, padding=18)
         self.history_tab = ttk.Frame(self.tabs, padding=18)
+        self.team_tab = TeamMissionTab(
+            self.tabs,
+            Path(__file__).with_name("team_mission_data.json"),
+            MISSIONS,
+        )
         self.tabs.add(self.today_tab, text="오늘의 미션")
         self.tabs.add(self.history_tab, text="미션 기록")
+        self.tabs.add(self.team_tab, text="팀별 미션")
         self.tabs.pack(fill="both", expand=True)
 
         self._build_today_tab()
@@ -139,46 +148,10 @@ class MissionApp:
         self.calendar_frame.pack(fill="both", expand=True)
 
     def _build_history_tab(self):
-        ttk.Label(
-            self.history_tab, text="날짜별 미션 기록", font=("맑은 고딕", 18, "bold")
-        ).pack(anchor="w", pady=(0, 12))
-
-        content = ttk.Frame(self.history_tab)
-        content.pack(fill="both", expand=True)
-        self.history_list = tk.Listbox(content, width=24, height=18, exportselection=False)
-        self.history_list.pack(side="left", fill="y")
-        self.history_list.bind("<<ListboxSelect>>", self._show_history_detail)
-        scrollbar = ttk.Scrollbar(
-            content, orient="vertical", command=self.history_list.yview
+        self.monthly_history = MonthlyMissionHistory(
+            self.history_tab, "미션 기록", self.store.records
         )
-        scrollbar.pack(side="left", fill="y")
-        self.history_list.configure(yscrollcommand=scrollbar.set)
-
-        self.history_detail = ttk.LabelFrame(
-            content,
-            text="선택한 날짜",
-            padding=(18, 14),
-        )
-        self.history_detail.pack(side="left", fill="both", expand=True, padx=20)
-        self.history_date = ttk.Label(
-            self.history_detail, font=("맑은 고딕", 11, "bold")
-        )
-        self.history_date.pack(anchor="w", pady=(0, 14))
-        ttk.Label(
-            self.history_detail, text="오늘의 미션", font=("맑은 고딕", 10)
-        ).pack(anchor="w")
-        self.history_mission = ttk.Label(
-            self.history_detail,
-            font=("맑은 고딕", 16, "bold"),
-            foreground="#B52F2F",
-            wraplength=400,
-            justify="left",
-        )
-        self.history_mission.pack(anchor="w", fill="x", pady=(4, 14))
-        self.history_status = ttk.Label(
-            self.history_detail, font=("맑은 고딕", 10)
-        )
-        self.history_status.pack(anchor="w")
+        self.monthly_history.pack(fill="both", expand=True)
 
     def _complete_mission(self):
         try:
@@ -325,44 +298,7 @@ class MissionApp:
         self._refresh_history()
 
     def _refresh_history(self):
-        self.history_list.delete(0, tk.END)
-        self.history_days = sorted(self.store.records, reverse=True)
-        for day_key in self.history_days:
-            record = self.store.records[day_key]
-            stamp = "미션완료" if record["completed"] else "진행 중"
-            self.history_list.insert(tk.END, f"{day_key}  {stamp}")
-
-        if self.selected_day.isoformat() in self.history_days:
-            index = self.history_days.index(self.selected_day.isoformat())
-            self.history_list.selection_set(index)
-            self.history_list.see(index)
-        self._show_history_record(
-            self.selected_day.isoformat(),
-            self.store.records.get(self.selected_day.isoformat()),
-        )
-
-    def _show_history_record(self, day_key, record):
-        self.history_date.configure(text=day_key)
-        if record is None:
-            self.history_mission.configure(
-                text="이 날짜에는 저장된 미션이 없습니다.", foreground="#666666"
-            )
-            self.history_status.configure(text="미션 기록 없음")
-            return
-
-        self.history_mission.configure(
-            text=record["mission"], foreground="#B52F2F"
-        )
-        status = "미션완료" if record["completed"] else "진행 중"
-        self.history_status.configure(text=f"상태: {status}")
-
-    def _show_history_detail(self, _event):
-        selection = self.history_list.curselection()
-        if not selection:
-            return
-        day_key = self.history_days[selection[0]]
-        self.selected_day = date.fromisoformat(day_key)
-        self._show_history_record(day_key, self.store.records[day_key])
+        self.monthly_history.refresh(self.store.records, self.selected_day)
 
     def _previous_month(self):
         year, month = self.current_month.year, self.current_month.month - 1
