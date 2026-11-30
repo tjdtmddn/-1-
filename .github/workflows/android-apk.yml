@@ -27,7 +27,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y autoconf automake autopoint cmake libffi-dev libtool libltdl-dev libncurses-dev libssl-dev lld patchelf pkg-config zlib1g-dev libegl1 libgl1
           python -m venv "$RUNNER_TEMP/qt-python"
-          "$RUNNER_TEMP/qt-python/bin/python" -m pip install "PySide6==6.12.0" buildozer Cython
+          qt_python="$RUNNER_TEMP/qt-python/bin/python"
+          "$qt_python" -m pip install "PySide6==6.12.0"
+          requirements=$("$qt_python" -c 'from pathlib import Path; import PySide6; print(Path(PySide6.__file__).parent / "scripts" / "requirements-android.txt")')
+          "$qt_python" -m pip install -r "$requirements"
           echo "$RUNNER_TEMP/qt-python/bin" >> "$GITHUB_PATH"
       - name: Prepare Android SDK and wheels
         run: |
