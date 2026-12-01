@@ -17,6 +17,8 @@ ANDROID = Path(__file__).resolve().parent
 PROJECT = ANDROID.parent
 MULTIMEDIA_JAR = "PySide6/jar/Qt6AndroidMultimedia.jar"
 MULTIMEDIA_ANDROID_CLASS = b"Lorg/qtproject/qt/android/multimedia/QtAudioDeviceManager;"
+TLS_PLUGIN = "libplugins_tls_qopensslbackend_arm64-v8a.so"
+TLS_APK_FILES = {f"lib/arm64-v8a/{name}" for name in ("libssl_3.so", "libcrypto_3.so", TLS_PLUGIN)}
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
@@ -64,6 +66,8 @@ def parse_args():
         parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
     if shutil.which("pyside6-android-deploy") is None:
         parser.error("Install PySide6 in the active build environment first.")
+    if shutil.which("patchelf") is None:
+        parser.error("Install patchelf to package the Android TLS libraries.")
     for name in ("wheel_pyside", "wheel_shiboken"):
         wheel = getattr(args, name)
         if wheel is None or not wheel.is_file() or not wheel.name.endswith(".whl"):
@@ -106,6 +110,17 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
             permissions.append(full_name)
     app["android.permissions"] = ", ".join(permissions)
     with spec.open("w", encoding="utf-8") as file:
+        hook = spec.parent.parent / "qt_tls_hook.py"
+        shutil.copy2(ANDROID / "qt_tls_hook.py", hook)
+        plugins = hook.parent / "qt-tls-plugins"
+        plugins.mkdir(exist_ok=True)
+        with ZipFile(pyside_wheel) as wheel:
+            for name in wheel.namelist():
+                if name.startswith("PySide6/Qt/plugins/tls/") and name.endswith(".so"):
+                    (plugins / Path(name).name).write_bytes(wheel.read(name))
+        if not (plugins / TLS_PLUGIN).is_file():
+            raise RuntimeError("The Android wheel is missing the Qt OpenSSL backend.")
+        app["p4a.hook"] = str(hook)
         config.write(file)
 
 
@@ -146,6 +161,8 @@ def main() -> None:
             if not any(MULTIMEDIA_ANDROID_CLASS in bundle.read(name)
                        for name in bundle.namelist() if name.endswith(".dex")):
                 raise RuntimeError("The APK is missing the Android multimedia classes.")
+            if not TLS_APK_FILES.issubset(bundle.namelist()):
+                raise RuntimeError("The APK is missing the Android TLS backend or OpenSSL libraries.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)
