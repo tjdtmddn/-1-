@@ -278,6 +278,10 @@ class MissionController(QObject):
         verifier.discardCapture(expected)
         self.changed.emit()
 
+    @Slot(str)
+    def discardCapture(self, path):
+        self._photo_verifier.discardCapture(path)
+
     def _photo_finished(self, draw, verdict, reason):
         if draw.date != date.today():
             self.refresh()

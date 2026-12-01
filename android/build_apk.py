@@ -15,13 +15,16 @@ from zipfile import ZipFile
 
 ANDROID = Path(__file__).resolve().parent
 PROJECT = ANDROID.parent
-MULTIMEDIA_JAR = "PySide6/jar/Qt6AndroidMultimedia.jar"
-MULTIMEDIA_ANDROID_CLASS = b"Lorg/qtproject/qt/android/multimedia/QtAudioDeviceManager;"
+TLS_PLUGIN = "libplugins_tls_qopensslbackend_arm64-v8a.so"
+TLS_APK_FILES = {f"lib/arm64-v8a/{name}" for name in ("libssl_3.so", "libcrypto_3.so", TLS_PLUGIN)}
+CAMERA_BRIDGE = "lib/arm64-v8a/libdaily_mission_camera.so"
+CAMERA_ACTIVITY = b"Lorg/dailymission/camera/MissionCameraActivity;"
+CAMERAX_VERSION = "1.4.2"
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
-    "photo_verifier.py", "PhotoProof.qml", "CameraProof.qml",
+    "photo_verifier.py", "PhotoProof.qml",
     "team_controller.py", "team_missions.py", "monthly_history.py",
 )
 
@@ -64,6 +67,8 @@ def parse_args():
         parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
     if shutil.which("pyside6-android-deploy") is None:
         parser.error("Install PySide6 in the active build environment first.")
+    if shutil.which("patchelf") is None:
+        parser.error("Install patchelf to package the Android TLS libraries.")
     for name in ("wheel_pyside", "wheel_shiboken"):
         wheel = getattr(args, name)
         if wheel is None or not wheel.is_file() or not wheel.name.endswith(".whl"):
@@ -89,15 +94,12 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
-    # Qt's Android deploy tool may omit this JAR even when Multimedia is selected.
-    # The multimedia native library looks up its Java classes during startup.
-    jars = [item.strip() for item in app.get("android.add_jars", "").split(",") if item.strip()]
-    if not any(Path(item).name == Path(MULTIMEDIA_JAR).name for item in jars):
-        with ZipFile(pyside_wheel) as wheel:
-            jar = spec.with_name(Path(MULTIMEDIA_JAR).name)
-            jar.write_bytes(wheel.read(MULTIMEDIA_JAR))
-        jars.append(jar.name)
-        app["android.add_jars"] = ", ".join(jars)
+    app["android.enable_androidx"] = "True"
+    dependencies = [item.strip() for item in app.get("android.gradle_dependencies", "").split(",") if item.strip()]
+    dependencies += [f"androidx.camera:{module}:{CAMERAX_VERSION}"
+                     for module in ("camera-camera2", "camera-lifecycle", "camera-view")]
+    dependencies.append("androidx.activity:activity:1.9.3")
+    app["android.gradle_dependencies"] = ", ".join(dict.fromkeys(dependencies))
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
     for name in ("INTERNET", "CAMERA"):
@@ -105,6 +107,18 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
         if name not in permissions and full_name not in permissions:
             permissions.append(full_name)
     app["android.permissions"] = ", ".join(permissions)
+    hook = spec.parent.parent / "qt_android_hook.py"
+    for file in (hook.name, "MissionCameraActivity.java", "mission_camera_bridge.c"):
+        shutil.copy2(ANDROID / file, hook.parent / file)
+    plugins = hook.parent / "qt-android-plugins"
+    plugins.mkdir(exist_ok=True)
+    with ZipFile(pyside_wheel) as wheel:
+        for name in wheel.namelist():
+            if name.startswith("PySide6/Qt/plugins/tls/") and name.endswith(".so"):
+                (plugins / Path(name).name).write_bytes(wheel.read(name))
+    if not (plugins / TLS_PLUGIN).is_file():
+        raise RuntimeError("The Android wheel is missing the Qt TLS plugin.")
+    app["p4a.hook"] = str(hook)
     with spec.open("w", encoding="utf-8") as file:
         config.write(file)
 
@@ -121,7 +135,7 @@ def main() -> None:
         deploy, "--name", "DailyMission",
         "--wheel-pyside", str(args.wheel_pyside.resolve()),
         "--wheel-shiboken", str(args.wheel_shiboken.resolve()),
-        "--extra-modules", "QuickControls2,Network,Multimedia", "--init", "--keep-deployment-files",
+        "--extra-modules", "QuickControls2,Network", "--init", "--keep-deployment-files",
     ]
     for option, path in (("--sdk-path", args.sdk_path), ("--ndk-path", args.ndk_path)):
         if path is not None:
@@ -143,9 +157,15 @@ def main() -> None:
         with ZipFile(bundles[0]) as bundle:
             if "AndroidManifest.xml" not in bundle.namelist() or bundle.testzip() is not None:
                 raise RuntimeError("The APK is incomplete.")
-            if not any(MULTIMEDIA_ANDROID_CLASS in bundle.read(name)
-                       for name in bundle.namelist() if name.endswith(".dex")):
-                raise RuntimeError("The APK is missing the Android multimedia classes.")
+            if not TLS_APK_FILES.issubset(bundle.namelist()):
+                raise RuntimeError("The APK is missing the Android TLS backend or OpenSSL libraries.")
+            if CAMERA_BRIDGE not in bundle.namelist() or not any(
+                CAMERA_ACTIVITY in bundle.read(name) for name in bundle.namelist() if name.endswith(".dex")
+            ):
+                raise RuntimeError("The APK is missing the native Android camera.")
+            if any(name.startswith("lib/") and not name.startswith("lib/arm64-v8a/")
+                   for name in bundle.namelist() if name.endswith(".so")):
+                raise RuntimeError("The ARM64 APK advertises unsupported native architectures.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)

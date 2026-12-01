@@ -1,10 +1,13 @@
 import base64
 import json
+import logging
 import os
+import sys
 from pathlib import Path
+from time import monotonic
 
 from PySide6.QtCore import (
-    QBuffer, QByteArray, QCameraPermission, QFile, QIODevice, QObject, Property, QTemporaryDir,
+    QBuffer, QByteArray, QCameraPermission, QFile, QIODevice, QObject, Property, QStandardPaths, QTemporaryDir,
     QThreadPool, QTimer, Qt, QUrl, Signal, Slot,
 )
 from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QPainter
@@ -21,6 +24,7 @@ MAX_UPLOAD = 20 * 1024 * 1024
 MAX_RESPONSE = 16384
 RENDER_REQUEST_TIMEOUT_MS = 120_000
 REQUEST_TIMEOUT_MS = 32_000
+LOGGER = logging.getLogger(__name__)
 
 
 def endpoint_is_allowed(url: QUrl) -> bool:
@@ -88,6 +92,8 @@ class PhotoVerifier(QObject):
     finished = Signal(object, str, str)
     cameraReady = Signal()
     cameraDenied = Signal()
+    cameraCaptured = Signal(str)
+    cameraFailed = Signal(str)
     _prepared = Signal(object, bytes)
 
     def __init__(self, settings, parent=None):
@@ -105,6 +111,9 @@ class PhotoVerifier(QObject):
         self._deadline.timeout.connect(self._abort)
         self._prepared.connect(self._send, Qt.ConnectionType.QueuedConnection)
         self._camera_files = QTemporaryDir()
+        self._native_camera_timer = QTimer(self, interval=200)
+        self._native_camera_timer.timeout.connect(self._check_native_camera)
+        self._native_camera_deadline = 0
 
     @Property(bool, notify=changed)
     def available(self):
@@ -129,6 +138,9 @@ class PhotoVerifier(QObject):
 
     @Slot()
     def requestCamera(self):
+        if sys.platform == "android":
+            self._open_native_camera()
+            return
         application = QGuiApplication.instance()
         permission = QCameraPermission()
         status = application.checkPermission(permission)
@@ -144,6 +156,57 @@ class PhotoVerifier(QObject):
             self.cameraReady.emit()
         else:
             self.cameraDenied.emit()
+
+    def _open_native_camera(self):
+        if self._native_camera_timer.isActive():
+            return
+        try:
+            from ctypes import CDLL, c_char_p, c_int
+
+            cache_location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
+            if not cache_location:
+                raise OSError("Android cache directory is unavailable.")
+            cache = Path(cache_location)
+            cache.mkdir(parents=True, exist_ok=True)
+            self._camera_files = QTemporaryDir(str(cache / "mission-camera-XXXXXX"))
+            if not self._camera_files.isValid():
+                raise OSError("Capture directory is unavailable.")
+
+            bridge = CDLL("libdaily_mission_camera.so")
+            open_camera = bridge.daily_mission_open_camera
+            open_camera.argtypes = [c_char_p]
+            open_camera.restype = c_int
+            if open_camera(os.fsencode(self._camera_files.path())) != 1:
+                raise OSError("Android camera screen could not be launched.")
+        except (OSError, AttributeError, ImportError):
+            self.cameraFailed.emit("카메라 화면을 열 수 없어요. 다시 시도해 주세요.")
+            return
+        self._native_camera_deadline = monotonic() + 300
+        self._native_camera_timer.start()
+
+    def _check_native_camera(self):
+        result = Path(self._camera_files.filePath("result"))
+        try:
+            status = result.read_text(encoding="ascii")
+        except FileNotFoundError:
+            if monotonic() < self._native_camera_deadline:
+                return
+            status = "error"
+        except (OSError, UnicodeError):
+            status = "error"
+        self._native_camera_timer.stop()
+        if status == "saved" and Path(self.capturePath()).is_file():
+            self.cameraCaptured.emit(self.capturePath())
+        elif status == "denied":
+            self.cameraDenied.emit()
+        else:
+            self.discardCapture(self.capturePath())
+            message = {
+                "cancelled": "촬영을 취소했어요.",
+                "unavailable": "사용할 수 있는 카메라가 없어요.",
+                "unreadable": "촬영한 사진을 처리할 수 없어요. 다시 찍어 주세요.",
+            }.get(status, "사진을 찍을 수 없어요. 다시 시도해 주세요.")
+            self.cameraFailed.emit(message)
 
     @Slot(result=str)
     def capturePath(self):
@@ -175,9 +238,17 @@ class PhotoVerifier(QObject):
         def prepare():
             data = b""
             try:
-                data = image_as_jpeg(path)
+                if sys.platform == "android":
+                    # The in-app camera has already oriented and re-encoded this private file.
+                    with open(path, "rb") as photo:
+                        data = photo.read(MAX_IMAGE + 1)
+                    if len(data) > MAX_IMAGE or not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+                        raise ValueError("Invalid prepared Android JPEG.")
+                else:
+                    data = image_as_jpeg(path)
             except (OSError, ValueError, RuntimeError):
-                pass
+                data = b""
+                LOGGER.warning("Unable to prepare the captured mission photo", exc_info=True)
             finally:
                 self.discardCapture(path)
                 self._prepared.emit((draw, url, access_token), data)
