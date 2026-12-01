@@ -93,6 +93,12 @@ class VerificationHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def do_GET(self):
+        if self.path == "/health":
+            self.reply(HTTPStatus.OK, {"status": "ok"})
+        else:
+            self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+
     def do_POST(self):
         if self.path != "/verify":
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -129,8 +135,8 @@ def main():
     access_token = os.environ.get("DAILY_MISSION_VERIFY_TOKEN", "")
     if not access_token or not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit("Set DAILY_MISSION_VERIFY_TOKEN and OPENAI_API_KEY on the server.")
-    host = "127.0.0.1"
-    port = int(os.environ.get("DAILY_MISSION_VERIFY_PORT", "8765"))
+    host = os.environ.get("DAILY_MISSION_VERIFY_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT") or os.environ.get("DAILY_MISSION_VERIFY_PORT", "8765"))
     with ThreadingHTTPServer((host, port), VerificationHandler) as server:
         server.access_token = access_token
         print(f"Photo verification listening on http://{host}:{port}/verify")
