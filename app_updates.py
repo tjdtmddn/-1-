@@ -11,6 +11,7 @@ from app_version import APP_VERSION
 
 REPOSITORY = "tjdtmddn/-1-"
 RELEASES_URL = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30"
+RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases"
 APK_NAME = "daily-mission-android.apk"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 MAX_RESPONSE_SIZE = 1024 * 1024
@@ -140,3 +141,8 @@ class AndroidUpdater(QObject):
         if self._enabled and self._release is not None:
             if not QDesktopServices.openUrl(QUrl(self._release.url)):
                 self.downloadFailed.emit()
+
+    @Slot()
+    def openReleases(self):
+        if self._enabled and not QDesktopServices.openUrl(QUrl(RELEASES_PAGE)):
+            self.downloadFailed.emit()

@@ -373,6 +373,15 @@ ApplicationWindow {
                             controller.updater.openDownload()
                         }
                     }
+                    PaperButton {
+                        objectName: "openAndroidReleases"
+                        visible: controller.updater.state === "error"
+                        text: "GitHub 릴리즈"
+                        onClicked: {
+                            window.updateLinkError = false
+                            controller.updater.openReleases()
+                        }
+                    }
                 }
             }
             PaperButton {
@@ -753,6 +762,7 @@ ApplicationWindow {
                     DrawAnimation {
                         id: drawMotion
                         Layout.fillWidth: true
+                        missionContent: controller.daily.content || ""
                         ink: window.ink
                         plum: window.plum
                         muted: window.muted
