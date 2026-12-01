@@ -17,6 +17,13 @@ ANDROID = Path(__file__).resolve().parent
 PROJECT = ANDROID.parent
 MULTIMEDIA_JAR = "PySide6/jar/Qt6AndroidMultimedia.jar"
 MULTIMEDIA_ANDROID_CLASS = b"Lorg/qtproject/qt/android/multimedia/QtAudioDeviceManager;"
+TLS_PLUGIN = "libplugins_tls_qopensslbackend_arm64-v8a.so"
+TLS_APK_FILES = {f"lib/arm64-v8a/{name}" for name in ("libssl_3.so", "libcrypto_3.so", TLS_PLUGIN)}
+CAMERA_PLUGINS = {
+    "libplugins_multimedia_androidmediaplugin_arm64-v8a.so",
+    "libplugins_multimedia_ffmpegmediaplugin_arm64-v8a.so",
+}
+CAMERA_APK_FILES = {f"lib/arm64-v8a/{name}" for name in CAMERA_PLUGINS}
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
@@ -64,6 +71,8 @@ def parse_args():
         parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
     if shutil.which("pyside6-android-deploy") is None:
         parser.error("Install PySide6 in the active build environment first.")
+    if shutil.which("patchelf") is None:
+        parser.error("Install patchelf to package the Android TLS libraries.")
     for name in ("wheel_pyside", "wheel_shiboken"):
         wheel = getattr(args, name)
         if wheel is None or not wheel.is_file() or not wheel.name.endswith(".whl"):
@@ -105,6 +114,19 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
         if name not in permissions and full_name not in permissions:
             permissions.append(full_name)
     app["android.permissions"] = ", ".join(permissions)
+    hook = spec.parent.parent / "qt_android_hook.py"
+    shutil.copy2(ANDROID / hook.name, hook)
+    plugins = hook.parent / "qt-android-plugins"
+    plugins.mkdir(exist_ok=True)
+    with ZipFile(pyside_wheel) as wheel:
+        prefix = ("PySide6/Qt/plugins/tls/", "PySide6/Qt/plugins/multimedia/")
+        for name in wheel.namelist():
+            if name.startswith(prefix) and name.endswith(".so"):
+                (plugins / Path(name).name).write_bytes(wheel.read(name))
+    missing = (CAMERA_PLUGINS | {TLS_PLUGIN}) - {file.name for file in plugins.iterdir() if file.is_file()}
+    if missing:
+        raise RuntimeError(f"The Android wheel is missing Qt plugins: {', '.join(sorted(missing))}.")
+    app["p4a.hook"] = str(hook)
     with spec.open("w", encoding="utf-8") as file:
         config.write(file)
 
@@ -146,6 +168,10 @@ def main() -> None:
             if not any(MULTIMEDIA_ANDROID_CLASS in bundle.read(name)
                        for name in bundle.namelist() if name.endswith(".dex")):
                 raise RuntimeError("The APK is missing the Android multimedia classes.")
+            if not TLS_APK_FILES.issubset(bundle.namelist()):
+                raise RuntimeError("The APK is missing the Android TLS backend or OpenSSL libraries.")
+            if not CAMERA_APK_FILES.issubset(bundle.namelist()):
+                raise RuntimeError("The APK is missing the Android camera backends.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)
