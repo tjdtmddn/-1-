@@ -26,6 +26,9 @@ def register_native_camera(sources, libraries, ndk):
     java = Path("src/main/java/org/dailymission/camera")
     java.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sources / "MissionCameraActivity.java", java / "MissionCameraActivity.java")
+    gradle = Path("build.gradle")
+    with gradle.open("a", encoding="utf-8") as config:
+        config.write('\nandroid { defaultConfig { ndk { abiFilters "arm64-v8a" } } }\n')
     android = "http://schemas.android.com/apk/res/android"
     ElementTree.register_namespace("android", android)
     manifest = Path("src/main/AndroidManifest.xml")

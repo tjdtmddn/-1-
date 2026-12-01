@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ MAX_UPLOAD = 20 * 1024 * 1024
 MAX_RESPONSE = 16384
 RENDER_REQUEST_TIMEOUT_MS = 120_000
 REQUEST_TIMEOUT_MS = 32_000
+LOGGER = logging.getLogger(__name__)
 
 
 def endpoint_is_allowed(url: QUrl) -> bool:
@@ -202,6 +204,7 @@ class PhotoVerifier(QObject):
             message = {
                 "cancelled": "촬영을 취소했어요.",
                 "unavailable": "사용할 수 있는 카메라가 없어요.",
+                "unreadable": "촬영한 사진을 처리할 수 없어요. 다시 찍어 주세요.",
             }.get(status, "사진을 찍을 수 없어요. 다시 시도해 주세요.")
             self.cameraFailed.emit(message)
 
@@ -235,9 +238,17 @@ class PhotoVerifier(QObject):
         def prepare():
             data = b""
             try:
-                data = image_as_jpeg(path)
+                if sys.platform == "android":
+                    # The in-app camera has already oriented and re-encoded this private file.
+                    with open(path, "rb") as photo:
+                        data = photo.read(MAX_IMAGE + 1)
+                    if len(data) > MAX_IMAGE or not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+                        raise ValueError("Invalid prepared Android JPEG.")
+                else:
+                    data = image_as_jpeg(path)
             except (OSError, ValueError, RuntimeError):
-                pass
+                data = b""
+                LOGGER.warning("Unable to prepare the captured mission photo", exc_info=True)
             finally:
                 self.discardCapture(path)
                 self._prepared.emit((draw, url, access_token), data)

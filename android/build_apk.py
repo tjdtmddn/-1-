@@ -163,6 +163,9 @@ def main() -> None:
                 CAMERA_ACTIVITY in bundle.read(name) for name in bundle.namelist() if name.endswith(".dex")
             ):
                 raise RuntimeError("The APK is missing the native Android camera.")
+            if any(name.startswith("lib/") and not name.startswith("lib/arm64-v8a/")
+                   for name in bundle.namelist() if name.endswith(".so")):
+                raise RuntimeError("The ARM64 APK advertises unsupported native architectures.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)

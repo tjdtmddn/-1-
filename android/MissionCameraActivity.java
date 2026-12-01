@@ -3,7 +3,9 @@ package org.dailymission.camera;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.Size;
@@ -33,14 +35,20 @@ import org.kivy.android.PythonActivity;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MissionCameraActivity extends ComponentActivity {
     private static final String DIRECTORY = "captureDirectory";
     private static final String TAG = "DailyMissionCamera";
+    private static final int MAX_PHOTO_EDGE = 1600;
+    private static final int MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+    private final ExecutorService photoWorker = Executors.newSingleThreadExecutor();
     private File directory;
     private PreviewView previewView;
     private Button shutter;
@@ -194,26 +202,81 @@ public final class MissionCameraActivity extends ComponentActivity {
         if (previewView.getDisplay() != null) {
             capture.setTargetRotation(previewView.getDisplay().getRotation());
         }
-        File photo = new File(directory, "mission.jpg");
-        capture.takePicture(new ImageCapture.OutputFileOptions.Builder(photo).build(),
+        File rawPhoto = new File(directory, "capture.jpg");
+        File uploadPhoto = new File(directory, "mission.jpg");
+        capture.takePicture(new ImageCapture.OutputFileOptions.Builder(rawPhoto).build(),
                 ContextCompat.getMainExecutor(this), new ImageCapture.OnImageSavedCallback() {
                     @Override
                     public void onImageSaved(ImageCapture.OutputFileResults output) {
-                        if (finished) {
-                            photo.delete();
+                        if (finished || isDestroyed()) {
+                            rawPhoto.delete();
                         } else {
-                            complete("saved");
+                            photoWorker.execute(() -> {
+                                boolean prepared = false;
+                                try {
+                                    prepareUploadPhoto(rawPhoto, uploadPhoto);
+                                    prepared = true;
+                                } catch (IOException | RuntimeException error) {
+                                    Log.e(TAG, "Unable to prepare mission photo", error);
+                                } finally {
+                                    rawPhoto.delete();
+                                }
+                                boolean success = prepared;
+                                runOnUiThread(() -> {
+                                    if (finished || isDestroyed()) {
+                                        uploadPhoto.delete();
+                                    } else {
+                                        complete(success ? "saved" : "unreadable");
+                                    }
+                                });
+                            });
                         }
                     }
 
                     @Override
                     public void onError(ImageCaptureException error) {
                         Log.e(TAG, "Unable to save mission photo", error);
+                        rawPhoto.delete();
                         if (!finished) {
                             complete("error");
                         }
                     }
                 });
+    }
+
+    private static void prepareUploadPhoto(File source, File destination) throws IOException {
+        // Android's decoder applies the camera's EXIF orientation before re-encoding.
+        Bitmap photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source), (decoder, info, input) -> {
+            Size size = info.getSize();
+            int edge = Math.max(size.getWidth(), size.getHeight());
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            if (edge > MAX_PHOTO_EDGE) {
+                decoder.setTargetSize(
+                        Math.max(1, size.getWidth() * MAX_PHOTO_EDGE / edge),
+                        Math.max(1, size.getHeight() * MAX_PHOTO_EDGE / edge));
+            }
+        });
+        try {
+            for (int quality : new int[]{86, 70, 55}) {
+                try (FileOutputStream stream = new FileOutputStream(destination)) {
+                    if (!photo.compress(Bitmap.CompressFormat.JPEG, quality, stream)) {
+                        throw new IOException("Unable to encode the mission photo");
+                    }
+                }
+                if (destination.length() > 0 && destination.length() <= MAX_PHOTO_BYTES) {
+                    return;
+                }
+            }
+            throw new IOException("The encoded mission photo exceeds the upload limit");
+        } finally {
+            photo.recycle();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        photoWorker.shutdown();
+        super.onDestroy();
     }
 
     private void complete(String status) {
