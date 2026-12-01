@@ -1,31 +1,46 @@
-"""Stage shared desktop sources and build an Android debug APK with Qt for Python."""
+"""Stage shared desktop sources and build an Android APK with Qt for Python."""
 
 import argparse
 from configparser import ConfigParser
+import os
 from runpy import run_path
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
 ANDROID = Path(__file__).resolve().parent
 PROJECT = ANDROID.parent
+MULTIMEDIA_JAR = "PySide6/jar/Qt6AndroidMultimedia.jar"
+MULTIMEDIA_ANDROID_CLASS = b"Lorg/qtproject/qt/android/multimedia/QtAudioDeviceManager;"
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
     "photo_verifier.py", "PhotoProof.qml", "CameraProof.qml",
+    "team_controller.py", "team_missions.py", "monthly_history.py",
 )
 
 
 def stage_app(destination: Path) -> None:
+    default_service_url = run_path(str(PROJECT / "photo_service_config.py"))["SERVICE_URL"]
+    service_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or default_service_url
+    if service_url:
+        url = urlsplit(service_url)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.path != "/verify" or url.query or url.fragment or url.port == 0):
+            raise ValueError("DAILY_MISSION_VERIFY_URL must be a public HTTPS /verify URL without credentials.")
     destination.mkdir(parents=True, exist_ok=False)
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
+    shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
+    if service_url:
+        (destination / "photo_service_config.py").write_text(f"SERVICE_URL = {service_url!r}\n", encoding="utf-8")
 
 
 def parse_args():
@@ -36,10 +51,14 @@ def parse_args():
     parser.add_argument("--wheel-shiboken", type=Path, help="Matching Shiboken Android wheel.")
     parser.add_argument("--sdk-path", type=Path, help="Android SDK directory.")
     parser.add_argument("--ndk-path", type=Path, help="Android NDK directory.")
-    parser.add_argument("--output", type=Path, default=PROJECT / "dist" / "daily-mission-android.apk")
+    parser.add_argument("--release", action="store_true", help="Build a release APK for signing.")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.prepare_only is not None:
         return args
+    if args.output is None:
+        filename = "daily-mission-android-unsigned.apk" if args.release else "daily-mission-android.apk"
+        args.output = PROJECT / "dist" / filename
 
     if sys.platform not in {"linux", "darwin"}:
         parser.error("APK builds need a Linux or macOS host. Windows can use --prepare-only.")
@@ -58,7 +77,7 @@ def parse_args():
     return args
 
 
-def configure_buildozer(spec: Path) -> None:
+def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     versions = run_path(str(PROJECT / "app_version.py"))
     config = ConfigParser(interpolation=None)
     if not config.read(spec, encoding="utf-8") or not config.has_section("app"):
@@ -68,6 +87,17 @@ def configure_buildozer(spec: Path) -> None:
     app["package.domain"] = versions["ANDROID_PACKAGE_DOMAIN"]
     app["version"] = versions["APP_VERSION"]
     app["android.numeric_version"] = str(versions["ANDROID_VERSION_CODE"])
+    app["android.release_artifact"] = "apk"
+    app["icon.filename"] = "mission-icon.png"
+    # Qt's Android deploy tool may omit this JAR even when Multimedia is selected.
+    # The multimedia native library looks up its Java classes during startup.
+    jars = [item.strip() for item in app.get("android.add_jars", "").split(",") if item.strip()]
+    if not any(Path(item).name == Path(MULTIMEDIA_JAR).name for item in jars):
+        with ZipFile(pyside_wheel) as wheel:
+            jar = spec.with_name(Path(MULTIMEDIA_JAR).name)
+            jar.write_bytes(wheel.read(MULTIMEDIA_JAR))
+        jars.append(jar.name)
+        app["android.add_jars"] = ", ".join(jars)
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
     for name in ("INTERNET", "CAMERA"):
@@ -101,17 +131,21 @@ def main() -> None:
         source = Path(temporary) / "src"
         stage_app(source)
         subprocess.run(command, cwd=source, check=True)
-        configure_buildozer(source / "buildozer.spec")
+        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve())
         buildozer = shutil.which("buildozer")
         if buildozer is None:
             raise RuntimeError("Buildozer was not installed in the active environment.")
-        subprocess.run([buildozer, "android", "debug"], cwd=source, check=True)
+        mode = "release" if args.release else "debug"
+        subprocess.run([buildozer, "android", mode], cwd=source, check=True)
         bundles = sorted(source.glob("*.apk"))
         if len(bundles) != 1:
-            raise RuntimeError(f"Expected one debug APK from Qt, found {len(bundles)}.")
+            raise RuntimeError(f"Expected one {mode} APK from Qt, found {len(bundles)}.")
         with ZipFile(bundles[0]) as bundle:
             if "AndroidManifest.xml" not in bundle.namelist() or bundle.testzip() is not None:
                 raise RuntimeError("The APK is incomplete.")
+            if not any(MULTIMEDIA_ANDROID_CLASS in bundle.read(name)
+                       for name in bundle.namelist() if name.endswith(".dex")):
+                raise RuntimeError("The APK is missing the Android multimedia classes.")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with bundles[0].open("rb") as built, args.output.open("xb") as destination:
             shutil.copyfileobj(built, destination)

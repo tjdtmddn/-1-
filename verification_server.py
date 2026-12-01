@@ -3,9 +3,11 @@ import binascii
 import hmac
 import json
 import os
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
+from time import monotonic
 from urllib.request import Request, urlopen
 
 
@@ -80,6 +82,23 @@ def judge_photo(mission, image):
         return interpret_response(json.load(response))
 
 
+class PublicVerificationQuota:
+    def __init__(self, limit):
+        self.limit = limit
+        self._requests = deque()
+        self._lock = Lock()
+
+    def reserve(self):
+        with self._lock:
+            now = monotonic()
+            while self._requests and self._requests[0] <= now - 24 * 60 * 60:
+                self._requests.popleft()
+            if len(self._requests) >= self.limit:
+                return False
+            self._requests.append(now)
+            return True
+
+
 class VerificationHandler(BaseHTTPRequestHandler):
     def setup(self):
         self.request.settimeout(15)
@@ -93,13 +112,21 @@ class VerificationHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def do_GET(self):
+        if self.path == "/health":
+            self.reply(HTTPStatus.OK, {"status": "ok"})
+        else:
+            self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+
     def do_POST(self):
         if self.path != "/verify":
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
         supplied = self.headers.get("Authorization", "").encode()
         expected = ("Bearer " + self.server.access_token).encode()
-        if not hmac.compare_digest(supplied, expected):
+        authorized = hmac.compare_digest(supplied, expected)
+        public_quota = getattr(self.server, "public_quota", None)
+        if not authorized and (supplied or not public_quota or not public_quota.limit):
             self.reply(HTTPStatus.UNAUTHORIZED, {"error": "Invalid access token."})
             return
 
@@ -116,6 +143,9 @@ class VerificationHandler(BaseHTTPRequestHandler):
             self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Verification is busy."})
             return
         try:
+            if not authorized and not public_quota.reserve():
+                self.reply(HTTPStatus.TOO_MANY_REQUESTS, {"error": "Public verification limit reached."})
+                return
             result = judge_photo(mission, image)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.reply(HTTPStatus.BAD_GATEWAY, {"error": "Photo verification failed."})
@@ -129,10 +159,14 @@ def main():
     access_token = os.environ.get("DAILY_MISSION_VERIFY_TOKEN", "")
     if not access_token or not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit("Set DAILY_MISSION_VERIFY_TOKEN and OPENAI_API_KEY on the server.")
-    host = "127.0.0.1"
-    port = int(os.environ.get("DAILY_MISSION_VERIFY_PORT", "8765"))
+    host = os.environ.get("DAILY_MISSION_VERIFY_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT") or os.environ.get("DAILY_MISSION_VERIFY_PORT", "8765"))
+    public_limit = int(os.environ.get("DAILY_MISSION_VERIFY_PUBLIC_LIMIT", "0"))
+    if public_limit < 0:
+        raise SystemExit("DAILY_MISSION_VERIFY_PUBLIC_LIMIT must be zero or a positive integer.")
     with ThreadingHTTPServer((host, port), VerificationHandler) as server:
         server.access_token = access_token
+        server.public_quota = PublicVerificationQuota(public_limit)
         print(f"Photo verification listening on http://{host}:{port}/verify")
         server.serve_forever()
 

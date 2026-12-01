@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -9,10 +10,17 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QPainter
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
+try:
+    from photo_service_config import SERVICE_URL
+except ModuleNotFoundError:
+    SERVICE_URL = ""
+
 
 MAX_IMAGE = 2 * 1024 * 1024
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_RESPONSE = 16384
+RENDER_REQUEST_TIMEOUT_MS = 120_000
+REQUEST_TIMEOUT_MS = 32_000
 
 
 def endpoint_is_allowed(url: QUrl) -> bool:
@@ -24,10 +32,12 @@ def endpoint_is_allowed(url: QUrl) -> bool:
     )
 
 
-def image_as_jpeg(source: QUrl) -> bytes:
-    if source.scheme() not in {"file", "content"}:
-        raise ValueError("Unsupported photo URL.")
-    file = QFile(source.toLocalFile() if source.isLocalFile() else source.toString())
+def valid_token(token):
+    return bool(token) and len(token) <= 512 and token.isascii() and token.isprintable()
+
+
+def image_as_jpeg(path: str) -> bytes:
+    file = QFile(path)
     if not file.open(QIODevice.OpenModeFlag.ReadOnly):
         raise ValueError("Cannot read the photo.")
     try:
@@ -82,40 +92,38 @@ class PhotoVerifier(QObject):
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
-        self._settings = settings
-        self._endpoint = settings.value("photo/endpoint", "", type=str)
-        self._token = ""
+        managed_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or SERVICE_URL
+        url = QUrl(managed_url or settings.value("photo/endpoint", "", type=str))
+        self._endpoint = url.toString() if endpoint_is_allowed(url) else ""
+        token = os.environ.get("DAILY_MISSION_VERIFY_TOKEN", "").strip()
+        self._token = token if managed_url and self._endpoint and valid_token(token) else ""
+        self._requires_token = not managed_url
         self._busy = False
         self._request = None
         self._network = QNetworkAccessManager(self)
-        self._deadline = QTimer(self, singleShot=True, interval=35000)
+        self._deadline = QTimer(self, singleShot=True)
         self._deadline.timeout.connect(self._abort)
         self._prepared.connect(self._send, Qt.ConnectionType.QueuedConnection)
         self._camera_files = QTemporaryDir()
 
-    @Property(str, notify=changed)
-    def endpoint(self):
-        return self._endpoint
+    @Property(bool, notify=changed)
+    def available(self):
+        return bool(self._endpoint)
 
     @Property(bool, notify=changed)
     def configured(self):
-        return bool(self._token)
+        return self.available and (not self._requires_token or bool(self._token))
 
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy
 
-    @Slot(str, str, result=bool)
-    def configure(self, address, token):
-        url = QUrl(address.strip())
-        if not endpoint_is_allowed(url):
-            return False
+    @Slot(str, result=bool)
+    def connectService(self, token):
         token = token.strip()
-        if not token or len(token) > 512 or not token.isascii() or not token.isprintable():
+        if not self.available or not valid_token(token):
             return False
-        self._endpoint = url.toString()
         self._token = token
-        self._settings.setValue("photo/endpoint", self._endpoint)
         self.changed.emit()
         return True
 
@@ -143,20 +151,21 @@ class PhotoVerifier(QObject):
             return ""
         return self._camera_files.filePath("mission.jpg")
 
-    @Slot(str)
     def discardCapture(self, path):
         expected = self.capturePath()
-        if expected and Path(path).resolve() == Path(expected).resolve():
-            Path(expected).unlink(missing_ok=True)
+        if path and expected and Path(path).resolve() == Path(expected).resolve():
+            try:
+                Path(expected).unlink(missing_ok=True)
+            except OSError:
+                pass
 
-    def propose(self, draw, source, *, capture=False):
+    def propose(self, draw, path):
         if self._busy:
             return
         url = QUrl(self._endpoint)
-        if not self._token or not endpoint_is_allowed(url):
-            self.finished.emit(draw, "error", "사진 인증 서버 주소와 접속 토큰을 설정해 주세요.")
-            if capture:
-                self.discardCapture(source.toLocalFile())
+        if not self.configured or not endpoint_is_allowed(url):
+            self.discardCapture(path)
+            self.finished.emit(draw, "error", "사진 인증 서비스 연결을 확인해 주세요.")
             return
 
         access_token = self._token
@@ -166,15 +175,11 @@ class PhotoVerifier(QObject):
         def prepare():
             data = b""
             try:
-                data = image_as_jpeg(source)
+                data = image_as_jpeg(path)
             except (OSError, ValueError, RuntimeError):
                 pass
             finally:
-                if capture:
-                    try:
-                        self.discardCapture(source.toLocalFile())
-                    except OSError:
-                        pass
+                self.discardCapture(path)
                 self._prepared.emit((draw, url, access_token), data)
 
         QThreadPool.globalInstance().start(prepare)
@@ -182,21 +187,24 @@ class PhotoVerifier(QObject):
     def _send(self, job, data):
         draw, url, token = job
         if not data:
-            self._finish(draw, "error", "사진을 읽을 수 없어요. 다른 사진으로 시도해 주세요.")
+            self._finish(draw, "error", "촬영한 사진을 읽을 수 없어요. 다시 찍어 주세요.")
             return
         request = QNetworkRequest(url)
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
-        request.setRawHeader(b"Authorization", ("Bearer " + token).encode("ascii"))
+        if token:
+            request.setRawHeader(b"Authorization", ("Bearer " + token).encode("ascii"))
         request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
                              QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
-        request.setTransferTimeout(32000)
+        # Render's free service can take about a minute to wake after inactivity.
+        timeout = RENDER_REQUEST_TIMEOUT_MS if url.host().endswith(".onrender.com") else REQUEST_TIMEOUT_MS
+        request.setTransferTimeout(timeout)
         payload = json.dumps({"mission": draw.mission.content, "image": base64.b64encode(data).decode()}).encode()
         reply = self._network.post(request, QByteArray(payload))
         self._request = reply
         reply.setReadBufferSize(MAX_RESPONSE + 1)
         reply.readyRead.connect(lambda: reply.abort() if reply.bytesAvailable() > MAX_RESPONSE else None)
         reply.finished.connect(lambda: self._read_reply(draw, reply))
-        self._deadline.start()
+        self._deadline.start(timeout + 3000)
 
     def _abort(self):
         if self._request is not None:
@@ -209,7 +217,11 @@ class PhotoVerifier(QObject):
         try:
             status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
             if status == 401:
-                reason = "인증 서버 접속 토큰을 확인해 주세요."
+                self._token = ""
+                self._requires_token = True
+                reason = "AI 사진 인증 접속 코드를 다시 입력해 주세요."
+            elif status == 429:
+                reason = "오늘 사용할 수 있는 AI 사진 인증 횟수를 다 썼어요. 나중에 다시 시도해 주세요."
             elif reply.error() == QNetworkReply.NetworkError.NoError and status == 200:
                 data = bytes(reply.read(MAX_RESPONSE + 1))
                 if len(data) > MAX_RESPONSE:

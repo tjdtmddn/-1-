@@ -4,7 +4,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Property, QSettings, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -15,8 +15,10 @@ from draw_storage import DailyDraw, list_records, load_draw, mark_completed, sav
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
 from mission_history import HistoryFormatError
 from missions import DIFFICULTIES
+from monthly_history import group_records_by_month
 from photo_verifier import PhotoVerifier
 from admin_auth import get_admin_pin, MAX_PIN_ATTEMPTS
+from team_controller import TeamController
 
 
 class MissionController(QObject):
@@ -34,6 +36,7 @@ class MissionController(QObject):
         self._settings = QSettings("DailyMission", "DailyMission")
         self._photo_verifier = PhotoVerifier(self._settings, self)
         self._photo_verifier.finished.connect(self._photo_finished)
+        self._team = TeamController(self)
         self._photo_status = ""
         stored_mode = self._settings.value("draw/animation", "dice", type=str)
         self._animation_mode = stored_mode if stored_mode in self.ANIMATION_MODES else "dice"
@@ -41,6 +44,7 @@ class MissionController(QObject):
         self._month = self._today.replace(day=1)
         self._daily = {}
         self._records = []
+        self._monthly_records = {}
         self._catalog = []
         self._completed_days = set()
         self._error = ""
@@ -59,6 +63,10 @@ class MissionController(QObject):
     @Property(QObject, constant=True)
     def photoVerifier(self):
         return self._photo_verifier
+
+    @Property(QObject, constant=True)
+    def team(self):
+        return self._team
 
     @Property(str, notify=changed)
     def photoStatus(self):
@@ -159,6 +167,14 @@ class MissionController(QObject):
         return f"{self._month.year}년 {self._month.month}월"
 
     @Property("QVariantList", notify=calendar_changed)
+    def monthRecords(self):
+        return list(self._monthly_records.get((self._month.year, self._month.month), {}).values())
+
+    @Property(int, notify=calendar_changed)
+    def monthCompleted(self):
+        return sum(record["completed"] for record in self.monthRecords)
+
+    @Property("QVariantList", notify=calendar_changed)
     def calendarDays(self):
         days = []
         for week in calendar.Calendar().monthdayscalendar(self._month.year, self._month.month):
@@ -210,6 +226,7 @@ class MissionController(QObject):
             self._catalog = catalog
             self.catalog_changed.emit()
         self._records = [self._snapshot(record) for record in records]
+        self._monthly_records = group_records_by_month({record["date"]: record for record in self._records})
         today_key = self._today.isoformat()
         self._daily = next((record for record in self._records if record["date"] == today_key), {})
         self._completed_days = {record.draw.date for record in records if record.completed}
@@ -220,6 +237,8 @@ class MissionController(QObject):
     def checkDate(self):
         if self._today != date.today():
             self.refresh()
+            if self._team.state:
+                self._team.refresh()
 
     @Slot(str, result=bool)
     def pick(self, difficulty):
@@ -241,27 +260,22 @@ class MissionController(QObject):
         self.refresh()
         return bool(self._daily)
 
-    @Slot(QUrl)
-    def verifyPhoto(self, source):
-        self._submit_photo(source)
-
     @Slot(str)
     def verifyCapture(self, path):
-        if path and Path(path).resolve() == Path(self._photo_verifier.capturePath()).resolve():
-            self._submit_photo(QUrl.fromLocalFile(path), capture=True)
-
-    def _submit_photo(self, source, *, capture=False):
+        verifier = self._photo_verifier
+        expected = verifier.capturePath()
+        if verifier.busy or not path or not expected or Path(path).resolve() != Path(expected).resolve():
+            return
         try:
-            if not self._photo_verifier.busy and self._today == date.today() and not self._daily.get("completed"):
+            if self._today == date.today() and not self._daily.get("completed"):
                 draw = load_draw(self._today)
                 if draw is not None:
                     self._photo_status = ""
-                    self._photo_verifier.propose(draw, source, capture=capture)
+                    verifier.propose(draw, expected)
                     return
         except (sqlite3.Error, OSError, HistoryFormatError):
             self._photo_status = "미션 기록을 읽을 수 없어요."
-        if capture:
-            self._photo_verifier.discardCapture(source.toLocalFile())
+        verifier.discardCapture(expected)
         self.changed.emit()
 
     def _photo_finished(self, draw, verdict, reason):

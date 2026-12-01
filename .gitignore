@@ -2,6 +2,9 @@ __pycache__/
 /daily_missions.sqlite3
 /daily_missions.sqlite3-journal
 /mission_data.json.tmp
+/team_mission_data.json
+/team_mission_data.json.tmp
+/team_mission_data.json.lock
 /.venv/
 /runtime/
 /하루 랜덤 미션.exe

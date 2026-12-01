@@ -553,6 +553,7 @@ ApplicationWindow {
 
         TabBar {
             id: tabs
+            objectName: "mainTabs"
             visible: !window.mobile
             Layout.fillWidth: true
             Layout.leftMargin: 21
@@ -563,12 +564,12 @@ ApplicationWindow {
             onCurrentIndexChanged: controller.refresh()
 
             Repeater {
-                model: ["오늘의 미션", "미션 목록", "기록"]
+                model: ["오늘의 미션", "미션 목록", "기록", "팀"]
                 delegate: TabButton {
                     id: tab
                     required property string modelData
                     required property int index
-                    objectName: ["todayTab", "catalogTab", "historyTab"][index]
+                    objectName: ["todayTab", "catalogTab", "historyTab", "teamTab"][index]
                     text: modelData
                     implicitHeight: 39
                     font.pixelSize: 14
@@ -655,6 +656,10 @@ ApplicationWindow {
             Layout.topMargin: window.mobile ? 12 : 16
             Layout.bottomMargin: window.mobile ? 10 : 21
             currentIndex: tabs.currentIndex
+            onCurrentIndexChanged: {
+                if (currentIndex === 3)
+                    controller.team.refresh()
+            }
 
             PageScroll {
                 objectName: "todayPage"
@@ -809,7 +814,7 @@ ApplicationWindow {
                         PaperButton {
                             objectName: "completeButton"
                             Layout.alignment: Qt.AlignHCenter
-                            text: controller.daily.completed ? "완료됨" : "사진으로 인증"
+                            text: controller.daily.completed ? "완료됨" : "카메라로 인증"
                             enabled: !controller.daily.completed
                             onClicked: photoProof.open()
                         }
@@ -949,7 +954,11 @@ ApplicationWindow {
                                     fill: window.lilac
                                     textColor: window.ink
                                     Accessible.name: "이전 달"
-                                    onClicked: controller.changeMonth(-1)
+                                    onClicked: {
+                                        window.calendarSelection = ""
+                                        controller.changeMonth(-1)
+                                        recordList.currentIndex = 0
+                                    }
                                 }
                                 InkText {
                                     Layout.fillWidth: true
@@ -965,7 +974,11 @@ ApplicationWindow {
                                     fill: window.lilac
                                     textColor: window.ink
                                     Accessible.name: "다음 달"
-                                    onClicked: controller.changeMonth(1)
+                                    onClicked: {
+                                        window.calendarSelection = ""
+                                        controller.changeMonth(1)
+                                        recordList.currentIndex = 0
+                                    }
                                 }
                             }
                             GridLayout {
@@ -999,7 +1012,7 @@ ApplicationWindow {
                                         Accessible.name: modelData.date
                                         onClicked: {
                                             window.calendarSelection = modelData.date
-                                            const index = controller.records.findIndex(record => record.date === modelData.date)
+                                            const index = controller.monthRecords.findIndex(record => record.date === modelData.date)
                                             recordList.currentIndex = index
                                             if (index >= 0)
                                                 recordList.positionViewAtIndex(index, ListView.Contain)
@@ -1027,15 +1040,21 @@ ApplicationWindow {
 
                     InkText {
                         Layout.alignment: Qt.AlignHCenter
-                        visible: controller.records.length === 0 && !window.calendarSelection
-                        text: "아직 추첨한 미션이 없어요."
+                        text: "완료 " + controller.monthCompleted + " / 전체 " + controller.monthRecords.length
+                        color: window.plum
+                    }
+
+                    InkText {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: controller.monthRecords.length === 0 && !window.calendarSelection
+                        text: "이 달에는 미션 기록이 없어요."
                         color: window.muted
                     }
 
                     GridLayout {
                         id: historyGrid
                         objectName: "historyGrid"
-                        visible: controller.records.length > 0 || !!window.calendarSelection
+                        visible: controller.monthRecords.length > 0 || !!window.calendarSelection
                         Layout.fillWidth: true
                         columns: window.mobile && width < 410 ? 1 : 2
                         rowSpacing: 9
@@ -1043,13 +1062,13 @@ ApplicationWindow {
                         ListView {
                             id: recordList
                             objectName: "recordList"
-                            visible: controller.records.length > 0
+                            visible: controller.monthRecords.length > 0
                             Layout.fillWidth: historyGrid.columns === 1
                             Layout.preferredWidth: 146
                             Layout.preferredHeight: window.mobile ? Math.min(142, count * 49 - 3) : 108
                             clip: true
                             spacing: 3
-                            model: controller.records
+                            model: controller.monthRecords
                             delegate: PaperButton {
                                 required property var modelData
                                 required property int index
@@ -1069,8 +1088,8 @@ ApplicationWindow {
                         Rectangle {
                             id: recordDetail
                             readonly property var entry: window.calendarSelection
-                                ? controller.records.find(record => record.date === window.calendarSelection)
-                                : controller.records[recordList.currentIndex] || controller.records[0]
+                                ? controller.monthRecords.find(record => record.date === window.calendarSelection)
+                                : controller.monthRecords[recordList.currentIndex] || controller.monthRecords[0]
                             Layout.fillWidth: true
                             Layout.minimumHeight: window.mobile ? Math.max(108, recordCopy.implicitHeight + 24) : 108
                             radius: window.mobile ? 16 : 9
@@ -1103,6 +1122,153 @@ ApplicationWindow {
                                     color: window.plum
                                     font.pixelSize: 12
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            PageScroll {
+                id: teamPage
+                objectName: "teamPage"
+                readonly property QtObject team: controller.team
+                readonly property var state: team.state
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 9
+
+                    PaperHeading {
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
+                        title: "팀 미션"
+                    }
+                    InkText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: window.muted
+                        text: "초대 코드와 팀 기록은 이 기기에 저장돼요."
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        TextField {
+                            id: teamName
+                            objectName: "teamName"
+                            Layout.fillWidth: true
+                            placeholderText: "팀 이름"
+                            maximumLength: 40
+                            Accessible.name: placeholderText
+                            onAccepted: createTeam.clicked()
+                        }
+                        PaperButton {
+                            id: createTeam
+                            objectName: "createTeam"
+                            text: "만들기"
+                            onClicked: {
+                                if (teamPage.team.create(teamName.text))
+                                    teamName.clear()
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        TextField {
+                            id: inviteInput
+                            objectName: "teamInvite"
+                            Layout.fillWidth: true
+                            placeholderText: "초대 코드"
+                            maximumLength: 32
+                            Accessible.name: placeholderText
+                            onAccepted: joinTeam.clicked()
+                        }
+                        PaperButton {
+                            id: joinTeam
+                            objectName: "joinTeam"
+                            text: "합류"
+                            onClicked: {
+                                if (teamPage.team.join(inviteInput.text))
+                                    inviteInput.clear()
+                            }
+                        }
+                    }
+                    InkText {
+                        Layout.fillWidth: true
+                        visible: !!text
+                        wrapMode: Text.Wrap
+                        text: teamPage.team.error
+                        color: window.rose
+                    }
+                    ComboBox {
+                        id: teamPicker
+                        objectName: "teamPicker"
+                        Layout.fillWidth: true
+                        visible: count > 0
+                        model: teamPage.state.teams || []
+                        textRole: "name"
+                        valueRole: "teamId"
+                        currentIndex: model.findIndex(team => team.teamId === teamPage.state.selected)
+                        Accessible.name: "팀 선택"
+                        onActivated: teamPage.team.select(currentValue)
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: !!teamPage.state.selected
+                        spacing: 8
+                        RowLayout {
+                            Layout.fillWidth: true
+                            InkText {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: teamPage.state.inviteCode
+                                    ? "초대 코드 " + teamPage.state.inviteCode + " · " + teamPage.state.memberCount + "명" : ""
+                            }
+                            PaperButton {
+                                text: "코드 복사"
+                                onClicked: teamPage.team.copyInvite()
+                            }
+                        }
+                        InkText {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            font.bold: true
+                            text: teamPage.state.mission || ""
+                        }
+                        PaperButton {
+                            objectName: "completeTeam"
+                            Layout.fillWidth: true
+                            text: teamPage.state.completed ? "완료했어요" : "팀 미션 완료"
+                            enabled: !!teamPage.state.mission && !teamPage.state.completed
+                            onClicked: teamPage.team.complete()
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            PaperButton {
+                                text: "‹"
+                                Accessible.name: "팀 기록 이전 달"
+                                onClicked: teamPage.team.changeMonth(-1)
+                            }
+                            InkText {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: teamPage.state.monthTitle || ""
+                            }
+                            PaperButton {
+                                text: "›"
+                                Accessible.name: "팀 기록 다음 달"
+                                onClicked: teamPage.team.changeMonth(1)
+                            }
+                        }
+                        InkText {
+                            Layout.fillWidth: true
+                            text: "완료 " + (teamPage.state.completedCount || 0) + " / 전체 " + teamRecords.count
+                        }
+                        Repeater {
+                            id: teamRecords
+                            model: teamPage.state.monthly || []
+                            delegate: InkText {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                text: modelData.date + " · " + (modelData.completed ? "완료" : "진행 중")
+                                    + "\n" + modelData.mission
                             }
                         }
                     }

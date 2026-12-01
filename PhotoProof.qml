@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Dialog {
@@ -13,33 +12,46 @@ Dialog {
     required property color ink
     property bool showingCamera: false
     property string status: ""
+    property bool requestingCamera: false
+    readonly property bool capturing: !!cameraLoader.item && cameraLoader.item.takingPhoto
     modal: true
-    title: "사진으로 미션 인증"
-    closePolicy: Popup.CloseOnEscape
+    title: "AI 사진 인증"
+    closePolicy: capturing ? Popup.NoAutoClose : Popup.CloseOnEscape
 
-    onOpened: {
-        endpointInput.text = verifier.endpoint
+    function openCamera() {
+        if (!verifier.configured || verifier.busy || controller.daily.completed
+                || requestingCamera || showingCamera)
+            return
         status = ""
+        if (!verifier.capturePath()) {
+            status = "촬영한 사진을 임시 저장할 수 없어요."
+            return
+        }
+        requestingCamera = true
+        verifier.requestCamera()
     }
-    onClosed: showingCamera = false
+
+    onOpened: openCamera()
+    onClosed: {
+        showingCamera = false
+        status = ""
+        tokenInput.clear()
+    }
 
     background: Rectangle { color: proof.cardColor; radius: 12; border.color: proof.borderColor }
 
     Connections {
         target: proof.verifier
         function onCameraReady() {
-            if (proof.visible)
+            proof.requestingCamera = false
+            if (proof.visible && proof.verifier.configured && !proof.verifier.busy
+                    && !proof.controller.daily.completed)
                 proof.showingCamera = true
         }
-        function onCameraDenied() { proof.status = "카메라 권한을 허용하거나 사진 파일을 선택해 주세요." }
-    }
-
-    FileDialog {
-        id: photoFile
-        title: "미션 인증 사진 선택"
-        fileMode: FileDialog.OpenFile
-        nameFilters: ["사진 (*.jpg *.jpeg *.png *.webp)"]
-        onAccepted: proof.controller.verifyPhoto(selectedFile)
+        function onCameraDenied() {
+            proof.requestingCamera = false
+            proof.status = "기기 설정에서 카메라 권한을 허용해 주세요."
+        }
     }
 
     contentItem: ColumnLayout {
@@ -47,37 +59,35 @@ Dialog {
 
         Label {
             Layout.fillWidth: true
-            text: "선택하거나 촬영한 사진을 인증 서버에 보내 완료 여부를 확인해요."
+            text: proof.verifier.available
+                ? "촬영하면 사진이 온라인 AI로 전송되어 미션 완료 여부를 확인해요."
+                : "이 앱에는 AI 사진 인증 서비스가 아직 연결되지 않았어요."
             wrapMode: Text.Wrap
             color: proof.ink
         }
 
-        TextField {
-            id: endpointInput
-            objectName: "verificationEndpoint"
+        ColumnLayout {
+            visible: proof.verifier.available && !proof.verifier.configured
             Layout.fillWidth: true
-            placeholderText: "서버 주소 (https://…/verify)"
-            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
-            Accessible.name: "사진 인증 서버 주소"
-        }
-        TextField {
-            id: tokenInput
-            objectName: "verificationToken"
-            Layout.fillWidth: true
-            placeholderText: "서버 접속 토큰"
-            echoMode: TextInput.Password
-            Accessible.name: "인증 서버 접속 토큰"
-        }
-        Button {
-            objectName: "saveVerificationSettings"
-            text: "서버 연결 설정"
-            enabled: !proof.verifier.busy
-            onClicked: {
-                if (proof.verifier.configure(endpointInput.text, tokenInput.text)) {
-                    tokenInput.clear()
-                    proof.status = "사진을 선택하거나 촬영해 주세요."
-                } else {
-                    proof.status = "서버 주소와 접속 토큰을 확인해 주세요."
+            TextField {
+                id: tokenInput
+                objectName: "verificationToken"
+                Layout.fillWidth: true
+                placeholderText: "팀에서 받은 접속 코드"
+                echoMode: TextInput.Password
+                Accessible.name: "AI 사진 인증 접속 코드"
+                onAccepted: connectButton.clicked()
+            }
+            Button {
+                id: connectButton
+                text: "연결"
+                onClicked: {
+                    if (proof.verifier.connectService(tokenInput.text)) {
+                        tokenInput.clear()
+                        proof.openCamera()
+                    } else {
+                        proof.status = "접속 코드를 확인해 주세요."
+                    }
                 }
             }
         }
@@ -90,13 +100,16 @@ Dialog {
             source: proof.showingCamera ? "CameraProof.qml" : ""
             onLoaded: item.destination = proof.verifier.capturePath()
             onStatusChanged: {
-                if (status === Loader.Error)
-                    proof.status = "카메라를 불러올 수 없어요. 사진 파일을 선택해 주세요."
+                if (status === Loader.Error) {
+                    proof.status = "카메라를 불러올 수 없어요. 다시 시도해 주세요."
+                    proof.showingCamera = false
+                }
             }
         }
         Connections {
             target: cameraLoader.item
             function onPhotoSaved(path) {
+                proof.status = ""
                 proof.controller.verifyCapture(path)
                 proof.showingCamera = false
             }
@@ -123,24 +136,12 @@ Dialog {
 
             Button {
                 objectName: "photoCameraButton"
-                text: "카메라 열기"
-                enabled: proof.verifier.configured && !proof.verifier.busy && !proof.controller.daily.completed
-                onClicked: {
-                    proof.status = ""
-                    proof.verifier.requestCamera()
-                }
+                text: "카메라 다시 열기"
+                visible: !proof.showingCamera && !proof.requestingCamera && !proof.verifier.busy
+                    && proof.verifier.configured && !proof.controller.daily.completed
+                onClicked: proof.openCamera()
             }
-            Button {
-                objectName: "photoFileButton"
-                text: "사진 파일 선택"
-                enabled: proof.verifier.configured && !proof.verifier.busy && !proof.controller.daily.completed
-                onClicked: {
-                    proof.status = ""
-                    proof.showingCamera = false
-                    photoFile.open()
-                }
-            }
-            Button { text: "닫기"; onClicked: proof.close() }
+            Button { text: "닫기"; enabled: !proof.capturing; onClicked: proof.close() }
         }
     }
 }

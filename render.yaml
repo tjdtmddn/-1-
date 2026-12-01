@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: daily-mission-verify
+    runtime: python
+    plan: free
+    buildCommand: python -m py_compile verification_server.py
+    startCommand: python verification_server.py
+    healthCheckPath: /health
+    envVars:
+      - key: DAILY_MISSION_VERIFY_HOST
+        value: "0.0.0.0"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DAILY_MISSION_VERIFY_TOKEN
+        sync: false
