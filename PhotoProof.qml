@@ -52,6 +52,19 @@ Dialog {
             proof.requestingCamera = false
             proof.status = "기기 설정에서 카메라 권한을 허용해 주세요."
         }
+        function onCameraCaptured(path) {
+            proof.requestingCamera = false
+            if (proof.visible) {
+                proof.status = ""
+                proof.controller.verifyCapture(path)
+            } else {
+                proof.controller.discardCapture(path)
+            }
+        }
+        function onCameraFailed(message) {
+            proof.requestingCamera = false
+            proof.status = message
+        }
     }
 
     contentItem: ColumnLayout {
@@ -97,7 +110,7 @@ Dialog {
             Layout.fillWidth: true
             Layout.preferredHeight: proof.showingCamera ? Math.min(200, proof.availableWidth * 0.52) + 45 : 0
             visible: proof.showingCamera
-            source: proof.showingCamera ? "CameraProof.qml" : ""
+            source: proof.showingCamera && !proof.controller.mobile ? "CameraProof.qml" : ""
             onLoaded: item.destination = proof.verifier.capturePath()
             onStatusChanged: {
                 if (status === Loader.Error) {

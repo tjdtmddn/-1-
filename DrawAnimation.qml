@@ -13,6 +13,7 @@ ColumnLayout {
     required property color card
     required property color edge
     required property string uiFont
+    required property string missionContent
 
     property bool active: false
     property string mode: ""
@@ -34,13 +35,12 @@ ColumnLayout {
         active = false
         diceRoll.stop()
         ballRoll.stop()
-        scratchReveal.stop()
     }
 
     Rectangle {
         id: stage
         Layout.fillWidth: true
-        implicitHeight: 193
+        implicitHeight: motion.mode === "scratch" ? Math.max(193, ticket.height + 36) : 193
         color: motion.card
         border.color: motion.edge
         radius: 12
@@ -127,18 +127,23 @@ ColumnLayout {
             id: ticket
             anchors.centerIn: parent
             width: Math.min(stage.width - 36, 324)
-            height: 127
+            height: Math.max(127, scratchResult.implicitHeight + 40)
             visible: motion.active && motion.mode === "scratch"
             color: "#f8e3cf"
             border.color: motion.edge
             radius: 9
 
             Text {
+                id: scratchResult
+                objectName: "scratchMissionText"
                 anchors.centerIn: parent
                 width: parent.width - 34
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: "오늘의 미션"
+                textFormat: Text.PlainText
+                text: motion.missionContent
+                visible: foil.scratched
+                Accessible.ignored: true
                 color: motion.plum
                 font.family: motion.uiFont
                 font.pixelSize: 22
@@ -151,11 +156,11 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 10
                 property var strokes: []
-                property var cleared: new Set()
+                property bool scratched: false
 
                 function reset() {
                     strokes = []
-                    cleared = new Set()
+                    scratched = false
                     requestPaint()
                 }
 
@@ -164,22 +169,7 @@ ColumnLayout {
                     if (distance < 1)
                         return
                     strokes.push([fromX / width, fromY / height, toX / width, toY / height])
-                    const steps = Math.max(1, Math.ceil(distance / 7))
-                    for (let step = 0; step <= steps; step++) {
-                        const x = fromX + (toX - fromX) * step / steps
-                        const y = fromY + (toY - fromY) * step / steps
-                        for (let row = 0; row < 4; row++) {
-                            for (let column = 0; column < 10; column++) {
-                                const dx = (column + 0.5) * width / 10 - x
-                                const dy = (row + 0.5) * height / 4 - y
-                                if (dx * dx + dy * dy <= 18 * 18)
-                                    cleared.add(row * 10 + column)
-                            }
-                        }
-                    }
                     requestPaint()
-                    if (cleared.size >= 16 && !scratchReveal.running)
-                        scratchReveal.start()
                 }
 
                 onWidthChanged: requestPaint()
@@ -213,6 +203,7 @@ ColumnLayout {
                         ctx.lineTo(stroke[2] * width, stroke[3] * height)
                         ctx.stroke()
                     }
+                    scratched = strokes.length > 0
                 }
 
                 MouseArea {
@@ -242,7 +233,7 @@ ColumnLayout {
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
-        text: motion.mode === "scratch" ? "은색 부분을 드래그하면 미션이 열려요." : "오늘의 미션을 꺼내고 있어요."
+        text: motion.mode === "scratch" ? "은색을 긁은 부분에서 미션을 볼 수 있어요." : "오늘의 미션을 꺼내고 있어요."
         color: motion.muted
         font.family: motion.uiFont
         font.pixelSize: 13
@@ -285,9 +276,4 @@ ColumnLayout {
         ScriptAction { script: motion.finish() }
     }
 
-    Timer {
-        id: scratchReveal
-        interval: 250
-        onTriggered: if (motion.active && motion.mode === "scratch") motion.finish()
-    }
 }

@@ -1,0 +1,66 @@
+name: Prepare Android Release APK
+
+on:
+  push:
+    branches:
+      - codex/android-release-0.1.8
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake autopoint cmake libffi-dev libtool libltdl-dev libncurses-dev libssl-dev lld patchelf pkg-config zlib1g-dev libegl1 libgl1
+          python -m venv "$RUNNER_TEMP/qt-python"
+          qt_python="$RUNNER_TEMP/qt-python/bin/python"
+          "$qt_python" -m pip install "PySide6==6.12.0"
+          requirements=$("$qt_python" -c 'from pathlib import Path; import PySide6; print(Path(PySide6.__file__).parent / "scripts" / "requirements-android.txt")')
+          "$qt_python" -m pip install -r "$requirements"
+          echo "$RUNNER_TEMP/qt-python/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/qt-python" >> "$GITHUB_ENV"
+      - name: Prepare Android SDK and wheels
+        run: |
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -x "$sdkmanager"
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          if ! test -x "$ANDROID_HOME/tools/bin/sdkmanager"; then
+            ln -s "$sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          wheels="$RUNNER_TEMP/qt-android-wheels"
+          mkdir -p "$wheels"
+          base="https://download.qt.io/official_releases/QtForPython"
+          for package in pyside6 shiboken6; do
+            wheel="$package-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl"
+            curl --fail --location --retry 3 "$base/$package/$wheel" --output "$wheels/$wheel"
+          done
+      - name: Build unsigned release APK
+        run: |
+          wheels="$RUNNER_TEMP/qt-android-wheels"
+          python android/build_apk.py --release \
+            --wheel-pyside "$wheels/pyside6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
+            --wheel-shiboken "$wheels/shiboken6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
+            --sdk-path "$ANDROID_HOME" \
+            --ndk-path "$ANDROID_HOME/ndk/28.2.13676358"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/daily-mission-android-unsigned.apk | sed -n '/^package:/p; /^native-code:/p'
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump --values resources dist/daily-mission-android-unsigned.apk | awk '/resource .*:array\/load_local_libs: <bag>/{inside=1;next} /resource /{inside=0} inside && /arm64-v8a;libdaily_mission_camera.so/{found=1} END{exit !found}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daily-mission-android-unsigned-arm64
+          path: dist/daily-mission-android-unsigned.apk
+          if-no-files-found: error
