@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
+from missions import TEAM_MISSIONS
+from team_controller import TeamController
 from team_missions import TeamMissionStore
 
 
@@ -46,7 +49,7 @@ class TeamMissionStoreTests(unittest.TestCase):
             self.path, ("첫 번째 미션", "두 번째 미션")
         )
         history = loaded_store.get_team_history(team_id)
-        self.assertEqual([day for day, _record in history], [second_day, first_day])
+        self.assertEqual([entry[0] for entry in history], [second_day, first_day])
         self.assertEqual(history[0][1], {"mission": second_mission, "completed": False})
         self.assertEqual(history[1][1], {"mission": first_mission, "completed": True})
 
@@ -70,6 +73,15 @@ class TeamMissionStoreTests(unittest.TestCase):
         self.assertEqual(len(team["invite_code"]), 8)
         self.assertNotIn("members", team)
         self.assertEqual(loaded_store.join_team(team["invite_code"]), team_id)
+
+    def test_controller_uses_active_team_catalog_for_group_draws(self):
+        controller = TeamController()
+        controller._path = self.path
+        expected = TEAM_MISSIONS[0]
+
+        with patch("team_controller.active_missions", return_value=[expected]):
+            with controller._open() as store:
+                self.assertEqual(store.missions, (expected.content,))
 
 
 if __name__ == "__main__":

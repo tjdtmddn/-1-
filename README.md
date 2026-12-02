@@ -46,7 +46,7 @@ PIN은 공백 없이 숫자 4~8자리여야 합니다. 유효하지 않은 값�
 
 ### 안드로이드 개발용 APK
 
-안드로이드 화면에서는 오늘의 미션을 추첨하고, 미션 목록을 PIN 없이 열어 볼 수 있습니다. 휴대폰의 좁은 화면에서는 하단 탭을 표시하고, 충분히 넓고 높은 화면에서는 왼쪽 탐색 메뉴로 전환합니다. 화면 크기가 바뀌면 본문 여백과 기록 카드 배치도 함께 조정됩니다. 주사위, 공 뽑기, 복권 긁기와 완료·기록 화면도 같은 Qt Quick 화면을 사용합니다. 안드로이드에서도 관리자 PIN 인증 후에만 미션을 편집할 수 있습니다. 추첨과 완료 기록은 기기 안의 앱 전용 저장 공간에 저장됩니다.
+안드로이드 화면에서는 개인 미션과 팀 미션을 별도로 추첨·기록하고, 미션 목록을 PIN 없이 열어 볼 수 있습니다. 기록은 월별 또는 연도별로 확인할 수 있습니다. 관리자 PIN 인증 후 미션과 칭호를 추가·수정·삭제하고, 개인 미션을 난이도를 골라 다시 추첨할 수 있습니다. 완료 기록에 따라 칭호를 획득하고 표시할 칭호를 선택할 수 있습니다. 휴대폰의 좁은 화면에서는 하단 탭을 표시하고, 충분히 넓고 높은 화면에서는 왼쪽 탐색 메뉴로 전환합니다. 추첨과 완료 기록은 기기 안의 앱 전용 저장 공간에 저장됩니다.
 
 실제 APK 빌드는 Linux 또는 macOS에서 진행합니다. Windows에서는 WSL에 Linux 배포판을 설치한 환경을 사용할 수 있습니다. Linux의 가상 환경에 `PySide6==6.12.0`을 설치하고, [Qt 안드로이드 배포 문서](https://doc.qt.io/qtforpython-6/deployment/deployment-pyside6-android-deploy.html)에 맞는 JDK, SDK, NDK와 같은 버전의 Android용 PySide6 및 Shiboken6 휠을 준비합니다. 아래는 ARM64 휴대폰용 예시입니다.
 
@@ -66,8 +66,8 @@ python android/build_apk.py \
 앱을 열면 최신 Android 배포를 비동기로 확인합니다. **설정 → 업데이트 확인**에서도 다시 확인할 수 있습니다. 새 버전이 있으면 **APK 받기**가 브라우저에서 배포 파일을 열고, 설치는 휴대폰의 Android 화면에서 승인합니다.
 
 1. `app_version.py`에서 `APP_VERSION`과 `ANDROID_VERSION_CODE`를 모두 올립니다. 후자는 이전 APK보다 큰 정수여야 합니다.
-2. `android/build_apk.py`로 APK를 만들고 기존 앱과 같은 서명 키를 사용합니다. 디버그 APK끼리 테스트할 때도 이전 APK를 만든 빌드 환경의 디버그 키를 계속 사용합니다.
-3. GitHub 저장소 `tjdtmddn/-1-`의 공개 Releases에 `android-v0.1.1`처럼 앱 버전과 일치하는 태그를 만들고, `daily-mission-android.apk`를 같은 이름으로 첨부합니다. 앱은 정식 배포에 업로드된 이 파일만 표시합니다.
+2. `codex/android-release-0.1.10` 브랜치의 Actions 빌드는 검증용 unsigned APK를 artifact로 올립니다. 공개 배포는 기존 설치본과 같은 서명 키가 필요합니다.
+3. 저장소 Actions secrets에 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_SIGNING_CERT_SHA256`를 안전하게 등록한 뒤 `android-v`로 시작하는 버전 태그(예: `android-v0.1.10`)를 푸시합니다. 마지막 값은 기존 공개 APK의 인증서 SHA-256 지문이며, 새 서명이 일치하지 않으면 배포를 중단합니다. 태그 빌드는 APK를 서명·검증하고 GitHub Release의 `daily-mission-android.apk`로 게시합니다. 서명 키 파일을 저장소에 커밋하지 마세요.
 
 ### 미션 관리 규칙
 
@@ -83,8 +83,8 @@ python android/build_apk.py \
 
 - `missions.py`의 `Mission(id, content, difficulty)`는 기본 미션과 사용자 미션에 공통으로 사용할 수 있습니다. 난이도는 `DIFFICULTIES`에 있는 `쉬움`, `보통`, `어려움` 중 하나를 사용하세요. 사용자 미션에는 기본 미션과 겹치지 않는 고유 ID를 부여하세요.
 - `mission_catalog.py`의 `list_catalog()`은 전체 미션 목록을 반환합니다.
-- `mission_catalog.py`의 `active_missions()`은 활성화된 미션만 추첨 역할에 제공합니다.
-- `mission_catalog.py`의 `save_mission(content, difficulty, active=True, mission_id="")`은 미션을 추가하거나 수정합니다. `mission_id`가 없으면 추가이고, 있으면 수정입니다.
+- `mission_catalog.py`의 `active_missions(db_path=..., mission_type="personal")`은 종류별 활성 미션만 반환합니다. 팀 미션에는 `mission_type="team"`을 사용하세요.
+- `mission_catalog.py`의 `save_mission(content, difficulty, active=True, mission_id="", db_path=..., mission_type="personal")`은 미션을 추가하거나 수정합니다. `mission_id`가 없으면 추가이고, 있으면 수정입니다.
 - `mission_catalog.py`의 `delete_mission(mission_id)`은 목록에서 미션을 삭제합니다. 기존 추첨과 완료 기록은 별도 저장소에 유지됩니다.
 - `draw.py`의 `draw_mission(missions, difficulty)`에 기본 미션과 사용자 미션을 합친 목록을 넘길 수 있습니다. 선택한 난이도의 미션 한 개를 반환하며, 해당 난이도의 미션이 없으면 `ValueError`를 발생시킵니다.
 - 완료 기록 기능은 `draw_storage.py`의 `load_draw(조회할_날짜)`로 `DailyDraw`를 가져올 수 있습니다. 결과는 `date`와 `mission`을 가지며, 해당 날짜에 추첨 이력이 없으면 `None`을 반환합니다. 완료 기록을 추첨 결과와 연결할 때는 `date`와 `mission.id`를 사용하세요. 추첨 당시의 내용과 난이도는 저장된 결과에서도 읽을 수 있습니다.

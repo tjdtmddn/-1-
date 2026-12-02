@@ -1,11 +1,12 @@
 from contextlib import contextmanager
 from datetime import date
+import sqlite3
 
 from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 from draw_storage import APP_DIRECTORY
-from missions import MISSIONS
+from mission_catalog import active_missions
 from monthly_history import group_records_by_month
 from team_missions import TeamMissionStore
 
@@ -28,7 +29,8 @@ class TeamController(QObject):
         if not lock.tryLock(100):
             raise OSError("Team storage is busy.")
         try:
-            yield TeamMissionStore(self._path, (mission.content for mission in MISSIONS))
+            missions = active_missions(mission_type="team")
+            yield TeamMissionStore(self._path, (mission.content for mission in missions))
         finally:
             lock.unlock()
 
@@ -56,7 +58,7 @@ class TeamController(QObject):
                 elif action == "complete" and not expired:
                     store.complete(self._selected, today)
                 self._read(store, today)
-        except (ValueError, OSError):
+        except (ValueError, OSError, sqlite3.Error):
             self._error = {"create": "팀 이름과 저장 공간을 확인해 주세요.",
                            "join": "이 기기에 저장된 초대 코드인지 확인해 주세요.",
                            "complete": "팀 미션을 갱신해 주세요."}.get(action, "팀 기록을 열 수 없어요.")

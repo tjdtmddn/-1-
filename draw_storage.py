@@ -111,6 +111,24 @@ def save_draw(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> DailyDraw:
         return _draw_from_record(draw.date, record)
 
 
+def replace_draw(
+    draw: DailyDraw,
+    expected_mission_id: str,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> None:
+    with _open_history(db_path) as store:
+        day_key = draw.date.isoformat()
+        current = store.records.get(day_key)
+        if current is None or _draw_from_record(draw.date, current).mission.id != expected_mission_id:
+            raise ValueError("오늘의 미션 기록이 변경되었습니다.")
+        store.replace_daily_mission(draw.date, {
+            "mission": draw.mission.content,
+            "completed": False,
+            "mission_id": draw.mission.id,
+            "difficulty": draw.mission.difficulty,
+        })
+
+
 def list_records(db_path: Path = DEFAULT_DB_PATH) -> list[MissionRecord]:
     with _open_history(db_path) as store:
         return [

@@ -11,14 +11,30 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from app_updates import AndroidUpdater
 from draw import draw_mission
-from draw_storage import DailyDraw, list_records, load_draw, mark_completed, save_draw
+from draw_storage import (
+    DailyDraw,
+    list_records,
+    load_draw,
+    mark_completed,
+    replace_draw,
+    save_draw,
+)
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
 from mission_history import HistoryFormatError
-from missions import DIFFICULTIES
-from monthly_history import group_records_by_month
+from missions import DIFFICULTIES, MISSION_TYPE_LABELS, MISSION_TYPES
+from monthly_history import group_records_by_month, group_records_by_year
 from photo_verifier import PhotoVerifier
 from admin_auth import get_admin_pin, MAX_PIN_ATTEMPTS
 from team_controller import TeamController
+from title_system import (
+    METRIC_LABELS,
+    delete_title,
+    earned_titles,
+    list_title_definitions,
+    load_selected_title,
+    save_selected_title,
+    save_title,
+)
 
 
 class MissionController(QObject):
@@ -27,6 +43,8 @@ class MissionController(QObject):
     catalog_changed = Signal()
     admin_changed = Signal()
     animation_mode_changed = Signal()
+    title_catalog_changed = Signal()
+    titles_changed = Signal()
 
     ANIMATION_MODES = ("dice", "ball", "scratch")
 
@@ -46,6 +64,9 @@ class MissionController(QObject):
         self._records = []
         self._monthly_records = {}
         self._catalog = []
+        self._title_catalog = []
+        self._earned_titles = []
+        self._selected_title_id = ""
         self._completed_days = set()
         self._error = ""
         self._admin_unlocked = False
@@ -123,15 +144,39 @@ class MissionController(QObject):
 
     @Property("QStringList", notify=catalog_changed)
     def availableDifficulties(self):
-        available = {entry["difficulty"] for entry in self._catalog if entry["active"]}
+        available = {
+            entry["difficulty"] for entry in self._catalog
+            if entry["active"] and entry["missionType"] == "personal"
+        }
         return [difficulty for difficulty in DIFFICULTIES if difficulty in available]
 
-    @Slot(str, str, str, bool, result=str)
-    def saveMission(self, mission_id, content, difficulty, active):
+    @Property("QVariantList", constant=True)
+    def missionTypes(self):
+        return [
+            {"key": mission_type, "label": MISSION_TYPE_LABELS[mission_type]}
+            for mission_type in MISSION_TYPES
+        ]
+
+    @Property("QVariantList", notify=title_catalog_changed)
+    def titleCatalog(self):
+        return self._title_catalog
+
+    @Property("QVariantList", constant=True)
+    def titleMetrics(self):
+        return [
+            {"key": key, "label": label}
+            for key, label in METRIC_LABELS.items()
+        ]
+
+    @Slot(str, str, str, bool, str, result=str)
+    def saveMission(self, mission_id, content, difficulty, active, mission_type):
         if not self._admin_unlocked:
             return "관리자 PIN 인증이 필요합니다."
         try:
-            save_mission(content, difficulty, active, mission_id)
+            save_mission(
+                content, difficulty, active, mission_id,
+                mission_type=mission_type,
+            )
         except ValueError as error:
             return str(error)
         except sqlite3.Error:
@@ -154,6 +199,76 @@ class MissionController(QObject):
     def daily(self):
         return self._daily
 
+    @Property("QVariantList", notify=titles_changed)
+    def titleOptions(self):
+        latest = self._earned_titles[-1]["name"] if self._earned_titles else "아직 획득한 칭호 없음"
+        return [{"id": "", "name": f"자동 선택 · {latest}"}, *self._earned_titles]
+
+    @Property(str, notify=titles_changed)
+    def selectedTitleId(self):
+        unlocked_ids = {title["id"] for title in self._earned_titles}
+        return self._selected_title_id if self._selected_title_id in unlocked_ids else ""
+
+    @Property("QVariantMap", notify=titles_changed)
+    def currentTitle(self):
+        if self.selectedTitleId:
+            return next(
+                title for title in self._earned_titles
+                if title["id"] == self.selectedTitleId
+            )
+        if self._earned_titles:
+            return self._earned_titles[-1]
+        return {
+            "id": "",
+            "name": "아직 획득한 칭호가 없어요",
+            "description": "미션을 완료해 첫 칭호를 획득해 보세요.",
+            "earnedOn": "",
+        }
+
+    @Property("QVariantList", notify=titles_changed)
+    def earnedTitles(self):
+        return self._earned_titles
+
+    @Slot(str)
+    def setSelectedTitle(self, title_id):
+        unlocked_ids = {title["id"] for title in self._earned_titles}
+        if title_id and title_id not in unlocked_ids:
+            self._set_error("획득하지 않은 칭호는 선택할 수 없습니다.")
+            return
+        try:
+            save_selected_title(title_id)
+        except sqlite3.Error:
+            self._set_error("칭호 설정을 저장할 수 없습니다. 다시 시도해 주세요.")
+            return
+        self._selected_title_id = title_id
+        self.titles_changed.emit()
+
+    @Slot(str, str, str, str, int, result=str)
+    def saveTitle(self, title_id, name, description, metric, threshold):
+        if not self._admin_unlocked:
+            return "관리자 PIN 인증이 필요합니다."
+        try:
+            save_title(title_id, name, description, metric, threshold)
+        except ValueError as error:
+            return str(error)
+        except sqlite3.Error:
+            return "칭호를 저장할 수 없습니다. 다시 시도해 주세요."
+        self.refresh()
+        return ""
+
+    @Slot(str, result=str)
+    def deleteTitle(self, title_id):
+        if not self._admin_unlocked:
+            return "관리자 PIN 인증이 필요합니다."
+        try:
+            delete_title(title_id)
+        except ValueError as error:
+            return str(error)
+        except sqlite3.Error:
+            return "칭호를 삭제할 수 없습니다. 다시 시도해 주세요."
+        self.refresh()
+        return ""
+
     @Property("QVariantList", notify=changed)
     def records(self):
         return self._records
@@ -173,6 +288,33 @@ class MissionController(QObject):
     @Property(int, notify=calendar_changed)
     def monthCompleted(self):
         return sum(record["completed"] for record in self.monthRecords)
+
+    @Property(str, notify=calendar_changed)
+    def yearTitle(self):
+        return f"{self._month.year}년"
+
+    @Property("QVariantList", notify=calendar_changed)
+    def yearRecords(self):
+        grouped = group_records_by_year({
+            record["date"]: record for record in self._records
+        }).get(self._month.year, {})
+        return [
+            {
+                "month": month,
+                "label": f"{month}월",
+                "completed": grouped.get(month, {}).get("completed", 0),
+                "total": grouped.get(month, {}).get("total", 0),
+            }
+            for month in range(1, 13)
+        ]
+
+    @Property(int, notify=calendar_changed)
+    def yearCompleted(self):
+        return sum(record["completed"] for record in self.yearRecords)
+
+    @Property(int, notify=calendar_changed)
+    def yearTotal(self):
+        return sum(record["total"] for record in self.yearRecords)
 
     @Property("QVariantList", notify=calendar_changed)
     def calendarDays(self):
@@ -214,9 +356,22 @@ class MissionController(QObject):
             records = list_records()
             catalog = [
                 {"missionId": entry.mission.id, "content": entry.mission.content,
-                 "difficulty": entry.mission.difficulty, "active": entry.active}
+                 "difficulty": entry.mission.difficulty, "active": entry.active,
+                 "missionType": entry.mission_type,
+                 "missionTypeLabel": MISSION_TYPE_LABELS[entry.mission_type]}
                 for entry in list_catalog()
             ]
+            title_definitions = list_title_definitions()
+            title_catalog = [
+                {**title, "metricLabel": METRIC_LABELS[title["metric"]]}
+                for title in title_definitions
+            ]
+            earned = earned_titles(records, title_definitions)
+            selected_title_id = load_selected_title()
+            earned_ids = {title["id"] for title in earned}
+            if selected_title_id and selected_title_id not in earned_ids:
+                save_selected_title("")
+                selected_title_id = ""
         except (sqlite3.Error, OSError, HistoryFormatError):
             self._set_error("미션 저장소를 열 수 없습니다. 다시 시도해 주세요.")
             self.calendar_changed.emit()
@@ -225,6 +380,12 @@ class MissionController(QObject):
         if catalog != self._catalog:
             self._catalog = catalog
             self.catalog_changed.emit()
+        if title_catalog != self._title_catalog:
+            self._title_catalog = title_catalog
+            self.title_catalog_changed.emit()
+        self._earned_titles = earned
+        self._selected_title_id = selected_title_id
+        self.titles_changed.emit()
         self._records = [self._snapshot(record) for record in records]
         self._monthly_records = group_records_by_month({record["date"]: record for record in self._records})
         today_key = self._today.isoformat()
@@ -259,6 +420,52 @@ class MissionController(QObject):
             return False
         self.refresh()
         return bool(self._daily)
+
+    @Slot(str)
+    def rerollToday(self, difficulty):
+        if not self._admin_unlocked:
+            self._set_error("관리자 PIN 인증이 필요합니다.")
+            return
+        if self._today != date.today():
+            self.refresh()
+            return
+        if not self._daily.get("missionId"):
+            self._set_error("다시 추첨할 오늘의 미션이 없습니다.")
+            return
+        if difficulty not in DIFFICULTIES:
+            self._set_error("재추첨할 난이도를 선택해 주세요.")
+            return
+
+        try:
+            candidates = [
+                mission for mission in active_missions()
+                if mission.difficulty == difficulty
+            ]
+        except sqlite3.Error:
+            self._set_error("활성 미션 목록을 읽을 수 없습니다. 다시 시도해 주세요.")
+            return
+        if not candidates:
+            self._set_error("선택한 난이도에 활성 미션이 없습니다.")
+            return
+
+        alternatives = [
+            mission for mission in candidates
+            if mission.id != self._daily["missionId"]
+        ]
+        new_mission = draw_mission(alternatives or candidates, difficulty)
+        try:
+            replace_draw(
+                DailyDraw(self._today, new_mission),
+                self._daily["missionId"],
+            )
+        except ValueError:
+            self.refresh()
+            self._set_error("오늘의 미션이 변경되어 재추첨하지 않았습니다.")
+            return
+        except (sqlite3.Error, OSError, HistoryFormatError):
+            self._set_error("오늘의 미션을 다시 추첨할 수 없습니다. 다시 시도해 주세요.")
+            return
+        self.refresh()
 
     @Slot(str)
     def verifyCapture(self, path):
@@ -305,6 +512,19 @@ class MissionController(QObject):
         year, month = divmod(self._month.year * 12 + self._month.month - 1 + offset, 12)
         if 1 <= year <= 9999:
             self._month = date(year, month + 1, 1)
+            self.calendar_changed.emit()
+
+    @Slot(int)
+    def changeYear(self, offset):
+        year = self._month.year + offset
+        if 1 <= year <= 9999:
+            self._month = date(year, self._month.month, 1)
+            self.calendar_changed.emit()
+
+    @Slot(int)
+    def selectHistoryMonth(self, month):
+        if 1 <= month <= 12:
+            self._month = date(self._month.year, month, 1)
             self.calendar_changed.emit()
 
 

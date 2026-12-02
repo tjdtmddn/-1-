@@ -26,6 +26,7 @@ APP_FILES = (
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
     "photo_verifier.py", "PhotoProof.qml",
     "team_controller.py", "team_missions.py", "monthly_history.py",
+    "title_system.py",
 )
 
 

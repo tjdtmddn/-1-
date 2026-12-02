@@ -50,6 +50,19 @@ class MissionStore:
                 raise
         return self.records[day_key]
 
+    def replace_daily_mission(self, day: date, new_record: dict):
+        day_key = day.isoformat()
+        previous = self.records.get(day_key)
+        if previous is None:
+            raise ValueError("오늘의 미션 기록이 없습니다.")
+        self.records[day_key] = new_record
+        try:
+            self._validate_records()
+            self._save()
+        except (HistoryFormatError, OSError):
+            self.records[day_key] = previous
+            raise
+
     def complete(self, day: date):
         record = self.records.get(day.isoformat())
         if record is None or record["completed"]:

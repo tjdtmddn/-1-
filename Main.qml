@@ -21,14 +21,22 @@ ApplicationWindow {
     readonly property int railWidth: useRail ? 88 : 0
     readonly property real bodyWidth: Math.max(0, screenLayout.width - railWidth)
     readonly property real bodyGutter: mobile ? Math.max(bodyWidth < 360 ? 12 : 16, (bodyWidth - 680) / 2) : 21
-    readonly property var visibleMissions: controller.adminUnlocked ? controller.catalog : controller.catalog.filter(mission => mission.active)
+    property string catalogTypeFilter: "all"
+    readonly property var visibleMissions: controller.catalog.filter(mission =>
+        (controller.adminUnlocked || mission.active)
+        && (catalogTypeFilter === "all" || mission.missionType === catalogTypeFilter))
     readonly property string uiFont: mobile ? "sans-serif" : "Malgun Gothic"
     property string selectedDifficulty: ""
+    property string rerollDifficulty: ""
+    property string historyView: "month"
     property string calendarSelection: ""
     property bool showUpdateBanner: false
     property bool updateLinkError: false
     readonly property string drawDifficulty: controller.availableDifficulties.includes(selectedDifficulty)
         ? selectedDifficulty : (controller.availableDifficulties[0] || "")
+    readonly property string selectedRerollDifficulty: controller.availableDifficulties.includes(rerollDifficulty)
+        ? rerollDifficulty : (controller.availableDifficulties.includes(controller.daily.difficulty)
+            ? controller.daily.difficulty : (controller.availableDifficulties[0] || ""))
 
     width: mobile ? Screen.width : 490
     height: mobile ? Screen.height : 602
@@ -115,7 +123,7 @@ ApplicationWindow {
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 9
-            InkText { text: "미션을 추가·수정·삭제하려면 PIN을 입력하세요."; wrapMode: Text.Wrap }
+            InkText { text: "미션과 칭호를 관리하려면 PIN을 입력하세요."; wrapMode: Text.Wrap }
             TextField {
                 id: pinField
                 objectName: "adminPinField"
@@ -174,6 +182,9 @@ ApplicationWindow {
             missionId = entry ? entry.missionId : ""
             contentField.text = entry ? entry.content : ""
             difficultyField.currentIndex = entry ? controller.difficulties.indexOf(entry.difficulty) : 0
+            missionTypeField.currentIndex = controller.missionTypes.findIndex(
+                item => item.key === (entry ? entry.missionType : "personal")
+            )
             activeField.checked = entry ? entry.active : true
             editError.text = ""
             open()
@@ -201,6 +212,16 @@ ApplicationWindow {
                 model: controller.difficulties
                 Accessible.name: "난이도"
             }
+            InkText { text: "미션 종류"; font.bold: true }
+            ComboBox {
+                id: missionTypeField
+                objectName: "missionTypeField"
+                Layout.fillWidth: true
+                model: controller.missionTypes
+                textRole: "label"
+                valueRole: "key"
+                Accessible.name: "미션 종류"
+            }
             Switch {
                 id: activeField
                 objectName: "missionActiveSwitch"
@@ -224,7 +245,9 @@ ApplicationWindow {
                     enabled: contentField.text.trim().length > 0
                     onClicked: {
                         editError.text = controller.saveMission(
-                            missionEditor.missionId, contentField.text, difficultyField.currentText, activeField.checked
+                            missionEditor.missionId, contentField.text,
+                            difficultyField.currentText, activeField.checked,
+                            missionTypeField.currentValue
                         )
                         if (!editError.text)
                             missionEditor.close()
@@ -285,6 +308,186 @@ ApplicationWindow {
                         deleteError.text = controller.deleteMission(deleteDialog.missionId)
                         if (!deleteError.text)
                             deleteDialog.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: titleManager
+        objectName: "titleManager"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(405, window.width - 38)
+        modal: true
+        title: titleId ? "칭호 수정" : "칭호 관리"
+        property string titleId: ""
+
+        function openFor(entry) {
+            titleId = entry ? entry.id : ""
+            titleName.text = entry ? entry.name : ""
+            titleDescription.text = entry ? entry.description : ""
+            titleMetric.currentIndex = controller.titleMetrics.findIndex(
+                item => item.key === (entry ? entry.metric : "total")
+            )
+            titleThreshold.value = entry ? entry.threshold : 1
+            titleError.text = ""
+            open()
+        }
+
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+        contentItem: ColumnLayout {
+            spacing: 8
+            TextField {
+                id: titleName
+                Layout.fillWidth: true
+                placeholderText: "칭호 이름"
+                maximumLength: 40
+                Accessible.name: "칭호 이름"
+            }
+            TextField {
+                id: titleDescription
+                Layout.fillWidth: true
+                placeholderText: "칭호 설명"
+                maximumLength: 120
+                Accessible.name: "칭호 설명"
+            }
+            ComboBox {
+                id: titleMetric
+                Layout.fillWidth: true
+                model: controller.titleMetrics
+                textRole: "label"
+                valueRole: "key"
+                Accessible.name: "칭호 획득 조건"
+            }
+            SpinBox {
+                id: titleThreshold
+                Layout.fillWidth: true
+                from: 1
+                to: 100000
+                editable: true
+                Accessible.name: "칭호 획득 기준 횟수"
+            }
+            InkText {
+                Layout.fillWidth: true
+                text: "월간 완료 미션 조건은 31회까지 설정할 수 있어요."
+                color: window.muted
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+            }
+            InkText {
+                id: titleError
+                visible: text.length > 0
+                Layout.fillWidth: true
+                color: window.rose
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                id: titleList
+                objectName: "titleDefinitionList"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, 180)
+                clip: true
+                model: controller.titleCatalog
+                delegate: RowLayout {
+                    required property var modelData
+                    width: titleList.width
+                    InkText {
+                        Layout.fillWidth: true
+                        text: modelData.name + " · " + modelData.metricLabel
+                        elide: Text.ElideRight
+                    }
+                    PaperButton {
+                        text: "편집"
+                        implicitHeight: 34
+                        fill: window.lilac
+                        textColor: window.ink
+                        onClicked: titleManager.openFor(modelData)
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                PaperButton {
+                    text: "새 칭호"
+                    fill: window.lilac
+                    textColor: window.ink
+                    onClicked: titleManager.openFor(null)
+                }
+                Item { Layout.fillWidth: true }
+                PaperButton {
+                    visible: !!titleManager.titleId
+                    text: "삭제"
+                    fill: window.rose
+                    onClicked: titleDeleteDialog.openFor(titleManager.titleId)
+                }
+                PaperButton {
+                    objectName: "saveTitleButton"
+                    text: "저장"
+                    enabled: titleName.text.trim().length > 0
+                    onClicked: {
+                        titleError.text = controller.saveTitle(
+                            titleManager.titleId, titleName.text,
+                            titleDescription.text, titleMetric.currentValue,
+                            titleThreshold.value
+                        )
+                        if (!titleError.text)
+                            titleManager.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: titleDeleteDialog
+        objectName: "titleDeleteDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, window.width - 38)
+        modal: true
+        property string targetId: ""
+
+        function openFor(titleId) {
+            targetId = titleId
+            titleDeleteError.text = ""
+            open()
+        }
+
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+        contentItem: ColumnLayout {
+            spacing: 10
+            InkText {
+                Layout.fillWidth: true
+                text: "이 칭호를 삭제할까요? 이미 획득한 이 칭호도 표시되지 않습니다."
+                wrapMode: Text.Wrap
+            }
+            InkText {
+                id: titleDeleteError
+                visible: text.length > 0
+                Layout.fillWidth: true
+                color: window.rose
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PaperButton {
+                    text: "취소"
+                    fill: window.lilac
+                    textColor: window.ink
+                    onClicked: titleDeleteDialog.close()
+                }
+                PaperButton {
+                    objectName: "confirmDeleteTitleButton"
+                    text: "삭제"
+                    fill: window.rose
+                    onClicked: {
+                        titleDeleteError.text = controller.deleteTitle(titleDeleteDialog.targetId)
+                        if (!titleDeleteError.text) {
+                            titleDeleteDialog.close()
+                            titleManager.openFor(null)
+                        }
                     }
                 }
             }
@@ -681,6 +884,55 @@ ApplicationWindow {
                         title: drawMotion.active ? "미션 추첨" : controller.daily.missionId ? "오늘의 미션" : "난이도 선택"
                     }
 
+                    Rectangle {
+                        objectName: "currentTitleCard"
+                        Layout.fillWidth: true
+                        implicitHeight: titleContent.implicitHeight + 20
+                        radius: 12
+                        color: window.card
+                        border.color: window.edge
+                        ColumnLayout {
+                            id: titleContent
+                            width: parent.width - 20
+                            anchors.centerIn: parent
+                            spacing: 5
+                            InkText {
+                                Layout.fillWidth: true
+                                text: "내 칭호"
+                                color: window.muted
+                                font.pixelSize: 12
+                            }
+                            InkText {
+                                objectName: "currentTitleName"
+                                Layout.fillWidth: true
+                                text: controller.currentTitle.name
+                                font.bold: true
+                            }
+                            InkText {
+                                Layout.fillWidth: true
+                                text: controller.currentTitle.description
+                                color: window.muted
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 12
+                            }
+                            ComboBox {
+                                objectName: "titleSelector"
+                                Layout.fillWidth: true
+                                model: controller.titleOptions
+                                textRole: "name"
+                                valueRole: "id"
+                                currentIndex: {
+                                    const index = controller.titleOptions.findIndex(
+                                        item => item.id === controller.selectedTitleId
+                                    )
+                                    return index >= 0 ? index : 0
+                                }
+                                onActivated: controller.setSelectedTitle(currentValue)
+                                Accessible.name: "표시할 칭호 선택"
+                            }
+                        }
+                    }
+
                     ColumnLayout {
                         visible: !controller.daily.missionId && !drawMotion.active
                         Layout.fillWidth: true
@@ -829,6 +1081,27 @@ ApplicationWindow {
                             onClicked: photoProof.open()
                         }
 
+                        RowLayout {
+                            visible: controller.adminUnlocked
+                            Layout.fillWidth: true
+                            ComboBox {
+                                objectName: "rerollDifficulty"
+                                Layout.fillWidth: true
+                                model: controller.availableDifficulties
+                                currentIndex: Math.max(
+                                    0, controller.availableDifficulties.indexOf(window.selectedRerollDifficulty)
+                                )
+                                onActivated: window.rerollDifficulty = currentText
+                                Accessible.name: "재추첨 난이도"
+                            }
+                            PaperButton {
+                                objectName: "rerollButton"
+                                text: "다시 추첨"
+                                enabled: window.selectedRerollDifficulty.length > 0
+                                onClicked: controller.rerollToday(window.selectedRerollDifficulty)
+                            }
+                        }
+
                         InkText {
                             Layout.alignment: Qt.AlignHCenter
                             text: controller.daily.completed ? "완료 도장이 찍혔어요!" : "오늘의 미션이 저장됐어요."
@@ -869,6 +1142,33 @@ ApplicationWindow {
                             text: "미션 추가"
                             onClicked: missionEditor.openFor(null)
                         }
+                        PaperButton {
+                            objectName: "manageTitlesButton"
+                            visible: controller.adminUnlocked
+                            text: "칭호 관리"
+                            onClicked: titleManager.openFor(null)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Repeater {
+                            model: [
+                                {key: "all", label: "전체"},
+                                ...controller.missionTypes,
+                            ]
+                            delegate: PaperButton {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 38
+                                font.pixelSize: 13
+                                text: modelData.label
+                                fill: window.catalogTypeFilter === modelData.key
+                                    ? window.plum : window.lilac
+                                textColor: window.catalogTypeFilter === modelData.key
+                                    ? "white" : window.ink
+                                onClicked: window.catalogTypeFilter = modelData.key
+                            }
+                        }
                     }
                     InkText {
                         visible: window.visibleMissions.length === 0
@@ -906,6 +1206,11 @@ ApplicationWindow {
                                         color: entry.modelData.active ? window.plum : window.muted
                                         font.pixelSize: 12
                                     }
+                                    InkText {
+                                        text: entry.modelData.missionTypeLabel
+                                        color: window.muted
+                                        font.pixelSize: 11
+                                    }
                                 }
                                 PaperButton {
                                     objectName: "edit-" + entry.modelData.missionId
@@ -938,11 +1243,107 @@ ApplicationWindow {
                     spacing: 10
                     PaperHeading {
                         Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
-                        title: "날짜별 미션 기록"
+                        title: window.historyView === "month" ? "월별 미션 기록" : "연별 미션 기록"
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PaperButton {
+                            objectName: "monthlyHistoryButton"
+                            Layout.fillWidth: true
+                            text: "월별"
+                            fill: window.historyView === "month" ? window.plum : window.lilac
+                            textColor: window.historyView === "month" ? "white" : window.ink
+                            onClicked: window.historyView = "month"
+                        }
+                        PaperButton {
+                            objectName: "yearlyHistoryButton"
+                            Layout.fillWidth: true
+                            text: "연별"
+                            fill: window.historyView === "year" ? window.plum : window.lilac
+                            textColor: window.historyView === "year" ? "white" : window.ink
+                            onClicked: window.historyView = "year"
+                        }
+                    }
+
+                    Rectangle {
+                        objectName: "yearHistorySummary"
+                        visible: window.historyView === "year"
+                        Layout.fillWidth: true
+                        implicitHeight: yearSummaryBody.implicitHeight + 18
+                        color: window.card
+                        border.color: window.edge
+                        radius: 10
+                        ColumnLayout {
+                            id: yearSummaryBody
+                            width: parent.width - 22
+                            anchors.centerIn: parent
+                            spacing: 8
+                            RowLayout {
+                                Layout.fillWidth: true
+                                PaperButton {
+                                    objectName: "previousYear"
+                                    Layout.preferredWidth: window.mobile ? 48 : 36
+                                    implicitHeight: window.mobile ? 48 : 33
+                                    text: "‹"
+                                    fill: window.lilac
+                                    textColor: window.ink
+                                    Accessible.name: "이전 연도"
+                                    onClicked: controller.changeYear(-1)
+                                }
+                                InkText {
+                                    Layout.fillWidth: true
+                                    text: controller.yearTitle
+                                    font.bold: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                PaperButton {
+                                    objectName: "nextYear"
+                                    Layout.preferredWidth: window.mobile ? 48 : 36
+                                    implicitHeight: window.mobile ? 48 : 33
+                                    text: "›"
+                                    fill: window.lilac
+                                    textColor: window.ink
+                                    Accessible.name: "다음 연도"
+                                    onClicked: controller.changeYear(1)
+                                }
+                            }
+                            InkText {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: "완료 " + controller.yearCompleted + " / 전체 " + controller.yearTotal
+                                color: window.plum
+                            }
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 3
+                                rowSpacing: 6
+                                columnSpacing: 6
+                                Repeater {
+                                    model: controller.yearRecords
+                                    delegate: PaperButton {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        implicitHeight: window.mobile ? 58 : 48
+                                        font.pixelSize: 12
+                                        text: modelData.label + "\n" + modelData.completed
+                                            + " / " + modelData.total + " 완료"
+                                        fill: modelData.total ? window.lilac : window.card
+                                        textColor: window.ink
+                                        onClicked: {
+                                            controller.selectHistoryMonth(modelData.month)
+                                            window.calendarSelection = ""
+                                            window.historyView = "month"
+                                            recordList.currentIndex = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Rectangle {
                         objectName: "historyCalendar"
+                        visible: window.historyView === "month"
                         Layout.fillWidth: true
                         implicitHeight: calendarBody.implicitHeight + 18
                         color: window.card
@@ -1049,6 +1450,7 @@ ApplicationWindow {
                     }
 
                     InkText {
+                        visible: window.historyView === "month"
                         Layout.alignment: Qt.AlignHCenter
                         text: "완료 " + controller.monthCompleted + " / 전체 " + controller.monthRecords.length
                         color: window.plum
@@ -1056,7 +1458,8 @@ ApplicationWindow {
 
                     InkText {
                         Layout.alignment: Qt.AlignHCenter
-                        visible: controller.monthRecords.length === 0 && !window.calendarSelection
+                        visible: window.historyView === "month"
+                            && controller.monthRecords.length === 0 && !window.calendarSelection
                         text: "이 달에는 미션 기록이 없어요."
                         color: window.muted
                     }
@@ -1064,7 +1467,8 @@ ApplicationWindow {
                     GridLayout {
                         id: historyGrid
                         objectName: "historyGrid"
-                        visible: controller.monthRecords.length > 0 || !!window.calendarSelection
+                        visible: window.historyView === "month"
+                            && (controller.monthRecords.length > 0 || !!window.calendarSelection)
                         Layout.fillWidth: true
                         columns: window.mobile && width < 410 ? 1 : 2
                         rowSpacing: 9

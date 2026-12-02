@@ -3,11 +3,13 @@ name: Prepare Android Release APK
 on:
   push:
     branches:
-      - codex/android-release-0.1.9
+      - codex/android-release-0.1.10
+    tags:
+      - android-v*
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -49,7 +51,7 @@ jobs:
             wheel="$package-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl"
             curl --fail --location --retry 3 "$base/$package/$wheel" --output "$wheels/$wheel"
           done
-      - name: Build unsigned release APK
+      - name: Build release APK
         run: |
           wheels="$RUNNER_TEMP/qt-android-wheels"
           python android/build_apk.py --release \
@@ -59,7 +61,50 @@ jobs:
             --ndk-path "$ANDROID_HOME/ndk/28.2.13676358"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/daily-mission-android-unsigned.apk | sed -n '/^package:/p; /^native-code:/p'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump --values resources dist/daily-mission-android-unsigned.apk | awk '/resource .*:array\/load_local_libs: <bag>/{inside=1;next} /resource /{inside=0} inside && /arm64-v8a;libdaily_mission_camera.so/{found=1} END{exit !found}'
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            expected_tag="android-v$(python -c 'import app_version; print(app_version.APP_VERSION)')"
+            test "$GITHUB_REF_NAME" = "$expected_tag"
+          fi
+      - name: Sign release APK
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing ANDROID_KEYSTORE_BASE64 secret"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "Missing ANDROID_KEY_ALIAS secret"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "Missing ANDROID_KEYSTORE_PASSWORD secret"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "Missing ANDROID_KEY_PASSWORD secret"; exit 1; }
+          test -n "$ANDROID_SIGNING_CERT_SHA256" || { echo "Missing ANDROID_SIGNING_CERT_SHA256 secret"; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release-keystore.jks"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/release-keystore.jks" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out dist/daily-mission-android.apk \
+            dist/daily-mission-android-unsigned.apk
+          certs=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs dist/daily-mission-android.apk)
+          printf '%s\n' "$certs"
+          actual_cert=$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr '[:upper:]' '[:lower:]')
+          expected_cert=$(printf '%s' "$ANDROID_SIGNING_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+          test -n "$actual_cert" && test "$actual_cert" = "$expected_cert"
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/daily-mission-android.apk --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/daily-mission-android.apk \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi
       - uses: actions/upload-artifact@v4
+        if: "!startsWith(github.ref, 'refs/tags/android-v')"
         with:
           name: daily-mission-android-unsigned-arm64
           path: dist/daily-mission-android-unsigned.apk
