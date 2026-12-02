@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from mission_history import MissionStore
-from missions import MISSIONS, Mission
+from mission_history import HistoryFormatError, MissionStore
+from missions import MISSION_TYPES, MISSIONS, Mission
 
 
 APP_DIRECTORY = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -19,6 +19,11 @@ DEFAULT_HISTORY_NAME = "mission_data.json"
 class DailyDraw:
     date: date
     mission: Mission
+    mission_type: str = "personal"
+
+    def __post_init__(self):
+        if self.mission_type not in MISSION_TYPES:
+            raise ValueError("미션 종류를 선택해 주세요.")
 
 
 @dataclass(frozen=True)
@@ -78,12 +83,19 @@ def _draw_from_record(day: date, record: dict) -> DailyDraw:
     basic = _BASIC_BY_CONTENT.get(record["mission"])
     mission_id = record.get("mission_id") or (basic.id if basic else f"history-{day.isoformat()}")
     difficulty = record.get("difficulty") or (basic.difficulty if basic else "")
-    return DailyDraw(day, Mission(mission_id, record["mission"], difficulty))
+    mission_type = record.get("mission_type", "personal")
+    if mission_type not in MISSION_TYPES:
+        raise HistoryFormatError("기록 파일에 올바르지 않은 미션 데이터가 있습니다.")
+    return DailyDraw(day, Mission(mission_id, record["mission"], difficulty), mission_type)
 
 
-def load_draw(day: date, db_path: Path = DEFAULT_DB_PATH) -> DailyDraw | None:
+def load_draw(
+    day: date,
+    db_path: Path = DEFAULT_DB_PATH,
+    mission_type: str = "personal",
+) -> DailyDraw | None:
     with _open_history(db_path) as store:
-        record = store.records.get(day.isoformat())
+        record = store.records.get(day.isoformat(), {}).get(mission_type)
         return _draw_from_record(day, record) if record is not None else None
 
 
@@ -94,20 +106,41 @@ def save_draw(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> DailyDraw:
             "completed": False,
             "mission_id": draw.mission.id,
             "difficulty": draw.mission.difficulty,
+            "mission_type": draw.mission_type,
         })
         return _draw_from_record(draw.date, record)
+
+
+def replace_draw(
+    draw: DailyDraw,
+    expected_mission_id: str,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> None:
+    with _open_history(db_path) as store:
+        day_key = draw.date.isoformat()
+        current = store.records.get(day_key, {}).get(draw.mission_type)
+        if current is None or _draw_from_record(draw.date, current).mission.id != expected_mission_id:
+            raise ValueError("오늘의 미션 기록이 변경되었습니다.")
+        store.replace_daily_mission(draw.date, {
+            "mission": draw.mission.content,
+            "completed": False,
+            "mission_id": draw.mission.id,
+            "difficulty": draw.mission.difficulty,
+            "mission_type": draw.mission_type,
+        })
 
 
 def list_records(db_path: Path = DEFAULT_DB_PATH) -> list[MissionRecord]:
     with _open_history(db_path) as store:
         return [
             MissionRecord(_draw_from_record(date.fromisoformat(day), record), record["completed"])
-            for day, record in sorted(store.records.items(), reverse=True)
+            for day, daily_records in sorted(store.records.items(), reverse=True)
+            for record in daily_records.values()
         ]
 
 
 def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> None:
     with _open_history(db_path) as store:
-        record = store.records.get(draw.date.isoformat())
+        record = store.records.get(draw.date.isoformat(), {}).get(draw.mission_type)
         if record is not None and _draw_from_record(draw.date, record).mission.id == draw.mission.id:
-            store.complete(draw.date)
+            store.complete(draw.date, draw.mission_type)
