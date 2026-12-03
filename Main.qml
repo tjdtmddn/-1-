@@ -47,6 +47,11 @@ ApplicationWindow {
     color: paper
     font.family: uiFont
 
+    Component.onCompleted: {
+        if (!controller.nickname)
+            Qt.callLater(function() { nicknameDialog.openForEditing() })
+    }
+
     component InkText: Text {
         color: window.ink
         font.family: window.uiFont
@@ -495,6 +500,79 @@ ApplicationWindow {
     }
 
     Dialog {
+        id: nicknameDialog
+        objectName: "nicknameDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, window.width - 38)
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        title: controller.nickname ? "닉네임 변경" : "닉네임 설정"
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+
+        function openForEditing() {
+            nicknameField.text = controller.nickname
+            nicknameError.text = ""
+            open()
+            Qt.callLater(function() { nicknameField.forceActiveFocus() })
+        }
+
+        function saveNickname() {
+            if (!controller.setNickname(nicknameField.text)) {
+                nicknameError.text = "닉네임을 입력해 주세요."
+                nicknameField.forceActiveFocus()
+                return
+            }
+            close()
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 9
+            InkText {
+                Layout.fillWidth: true
+                text: controller.nickname
+                    ? "화면에 표시할 닉네임을 입력하세요."
+                    : "처음 사용하기 전에 닉네임을 정해 주세요."
+                wrapMode: Text.Wrap
+            }
+            TextField {
+                id: nicknameField
+                objectName: "nicknameField"
+                Layout.fillWidth: true
+                maximumLength: 20
+                placeholderText: "닉네임"
+                selectByMouse: true
+                Accessible.name: "사용자 닉네임"
+                onAccepted: saveNicknameButton.clicked()
+            }
+            InkText {
+                id: nicknameError
+                visible: text.length > 0
+                Layout.fillWidth: true
+                color: window.rose
+                text: ""
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PaperButton {
+                    visible: !!controller.nickname
+                    text: "취소"
+                    fill: window.lilac
+                    textColor: window.ink
+                    onClicked: nicknameDialog.close()
+                }
+                PaperButton {
+                    id: saveNicknameButton
+                    objectName: "saveNicknameButton"
+                    text: "저장"
+                    enabled: nicknameField.text.trim().length > 0
+                    onClicked: nicknameDialog.saveNickname()
+                }
+            }
+        }
+    }
+
+    Dialog {
         id: animationSettings
         objectName: "animationSettings"
         parent: Overlay.overlay
@@ -547,6 +625,14 @@ ApplicationWindow {
                 }
                 onActivated: controller.setSelectedTitle(currentValue)
                 Accessible.name: "표시할 칭호 선택"
+            }
+            PaperButton {
+                objectName: "editNicknameButton"
+                Layout.fillWidth: true
+                text: controller.nickname ? "닉네임 변경" : "닉네임 설정"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: nicknameDialog.openForEditing()
             }
             ColumnLayout {
                 visible: window.mobile
@@ -671,7 +757,7 @@ ApplicationWindow {
             objectName: "mobileAppBar"
             visible: window.mobile
             Layout.fillWidth: true
-            Layout.preferredHeight: 76
+            Layout.preferredHeight: 80
             color: window.paper
 
             RowLayout {
@@ -720,9 +806,18 @@ ApplicationWindow {
                         onClicked: animationSettings.open()
                     }
                     InkText {
+                        objectName: "mobileCurrentNicknameName"
+                        Layout.fillWidth: true
+                        text: controller.nickname
+                        font.bold: true
+                        font.pixelSize: 10
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                    }
+                    InkText {
                         objectName: "mobileCurrentTitleName"
                         Layout.fillWidth: true
-                        text: controller.currentTitle.name
+                        text: "칭호: " + controller.currentTitle.name
                         color: window.muted
                         font.pixelSize: 10
                         horizontalAlignment: Text.AlignRight
@@ -760,17 +855,35 @@ ApplicationWindow {
                 onClicked: animationSettings.open()
             }
 
-            InkText {
-                objectName: "currentTitleName"
+            Item {
+                objectName: "identityDisplay"
                 anchors.top: animationSettingsButton.bottom
                 anchors.topMargin: 3
                 anchors.right: animationSettingsButton.right
                 width: 146
-                text: "칭호: " + controller.currentTitle.name
-                color: window.muted
-                font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-                elide: Text.ElideRight
+                height: 34
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+                    InkText {
+                        objectName: "currentNicknameName"
+                        Layout.fillWidth: true
+                        text: controller.nickname
+                        font.bold: true
+                        font.pixelSize: 11
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                    }
+                    InkText {
+                        objectName: "currentTitleName"
+                        Layout.fillWidth: true
+                        text: "칭호: " + controller.currentTitle.name
+                        color: window.muted
+                        font.pixelSize: 10
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                    }
+                }
             }
 
             Row {

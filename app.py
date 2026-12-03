@@ -47,11 +47,13 @@ class MissionController(QObject):
     titles_changed = Signal()
 
     ANIMATION_MODES = ("dice", "ball", "scratch")
+    MAX_NICKNAME_LENGTH = 20
 
     def __init__(self):
         super().__init__()
         self._updater = AndroidUpdater(self.mobile, self)
         self._settings = QSettings("DailyMission", "DailyMission")
+        self._nickname = self._settings.value("profile/nickname", "", type=str).strip()
         self._photo_verifier = PhotoVerifier(self._settings, self)
         self._photo_verifier.finished.connect(self._photo_finished)
         self._team = TeamController(self)
@@ -96,6 +98,22 @@ class MissionController(QObject):
     @Property(str, notify=animation_mode_changed)
     def animationMode(self):
         return self._animation_mode
+
+    @Property(str, notify=changed)
+    def nickname(self):
+        return self._nickname
+
+    @Slot(str, result=bool)
+    def setNickname(self, nickname):
+        nickname = nickname.strip()
+        if not nickname or len(nickname) > self.MAX_NICKNAME_LENGTH:
+            return False
+        if nickname == self._nickname:
+            return True
+        self._settings.setValue("profile/nickname", nickname)
+        self._nickname = nickname
+        self.changed.emit()
+        return True
 
     @Slot(str)
     def setAnimationMode(self, mode):

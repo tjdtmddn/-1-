@@ -82,6 +82,36 @@ class TitleSystemTests(unittest.TestCase):
 
 
 class MissionControllerTitleTests(unittest.TestCase):
+    def test_nickname_is_trimmed_persisted_and_limited(self):
+        class MemorySettings:
+            def __init__(self):
+                self.values = {}
+
+            def value(self, key, default=None, type=None):
+                return self.values.get(key, default)
+
+            def setValue(self, key, value):
+                self.values[key] = value
+
+        settings = MemorySettings()
+        with (
+            patch("app.QSettings", return_value=settings),
+            patch("app.AndroidUpdater"),
+            patch("app.PhotoVerifier"),
+            patch("app.TeamController"),
+            patch.object(MissionController, "refresh"),
+        ):
+            controller = MissionController()
+            self.assertEqual(controller.nickname, "")
+            self.assertFalse(controller.setNickname("   "))
+            self.assertTrue(controller.setNickname("  미션왕  "))
+            self.assertEqual(controller.nickname, "미션왕")
+            self.assertEqual(settings.values["profile/nickname"], "미션왕")
+            reopened = MissionController()
+            self.assertEqual(reopened.nickname, "미션왕")
+            self.assertFalse(controller.setNickname("가" * 21))
+            self.assertEqual(controller.nickname, "미션왕")
+
     def test_title_management_requires_admin_and_selection_requires_unlock(self):
         with patch.object(MissionController, "refresh"):
             controller = MissionController()
