@@ -19,6 +19,8 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    environment:
+      name: Daily Mission Android Release
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

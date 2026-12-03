@@ -67,7 +67,7 @@ python android/build_apk.py \
 
 1. `app_version.py`에서 `APP_VERSION`과 `ANDROID_VERSION_CODE`를 모두 올립니다. 후자는 이전 APK보다 큰 정수여야 합니다.
 2. `codex/android-release-0.1.10` 브랜치의 Actions 빌드는 검증용 unsigned APK를 artifact로 올립니다. 공개 배포는 기존 설치본과 같은 서명 키가 필요합니다.
-3. 저장소 Actions secrets에 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_SIGNING_CERT_SHA256`를 안전하게 등록한 뒤 `android-v`로 시작하는 버전 태그(예: `android-v0.1.10`)를 푸시합니다. 마지막 값은 기존 공개 APK의 인증서 SHA-256 지문이며, 새 서명이 일치하지 않으면 배포를 중단합니다. 태그 빌드는 APK를 서명·검증하고 GitHub Release의 `daily-mission-android.apk`로 게시합니다. 서명 키 파일을 저장소에 커밋하지 마세요.
+3. GitHub Environment `Daily Mission Android Release`의 secrets에 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_SIGNING_CERT_SHA256`를 안전하게 등록한 뒤 `android-v`로 시작하는 버전 태그(예: `android-v0.1.10`)를 푸시합니다. 마지막 값은 기존 공개 APK의 인증서 SHA-256 지문이며, 새 서명이 일치하지 않으면 배포를 중단합니다. 태그 빌드는 APK를 서명·검증하고 GitHub Release의 `daily-mission-android.apk`로 게시합니다. 서명 키 파일을 저장소에 커밋하지 마세요.
 
 ### 미션 관리 규칙
 
