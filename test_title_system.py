@@ -5,9 +5,10 @@ import unittest
 from unittest.mock import patch
 
 from app import MissionController
-from draw_storage import DailyDraw, MissionRecord
+from draw_storage import DailyDraw, MissionRecord, open_database
 from missions import Mission
 from title_system import (
+    DEFAULT_TITLES_V1,
     earned_titles,
     delete_title,
     list_title_definitions,
@@ -27,8 +28,8 @@ class TitleSystemTests(unittest.TestCase):
 
     def test_title_catalog_seeds_once_and_supports_admin_crud(self):
         first_read = list_title_definitions(self.db_path)
-        self.assertEqual(len(first_read), 13)
-        self.assertEqual(len(list_title_definitions(self.db_path)), 13)
+        self.assertEqual(len(first_read), 50)
+        self.assertEqual(len(list_title_definitions(self.db_path)), 50)
 
         title_id = save_title(
             "", "새 칭호", "두 번 완료하면 획득", "total", 2, self.db_path
@@ -48,6 +49,46 @@ class TitleSystemTests(unittest.TestCase):
 
         delete_title(title_id, self.db_path)
         self.assertEqual(load_selected_title(self.db_path), "")
+
+    def test_existing_catalog_upgrade_adds_titles_and_preserves_custom_entries(self):
+        with open_database(self.db_path) as connection:
+            connection.execute("""
+                CREATE TABLE title_catalog (
+                    position INTEGER PRIMARY KEY,
+                    title_id TEXT UNIQUE NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    metric TEXT NOT NULL,
+                    threshold INTEGER NOT NULL CHECK (threshold > 0)
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE title_catalog_meta (
+                    name TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+            """)
+            connection.executemany(
+                "INSERT INTO title_catalog "
+                "(position, title_id, name, description, metric, threshold) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (position, *title)
+                    for position, title in enumerate(DEFAULT_TITLES_V1, start=1)
+                ],
+            )
+            connection.execute(
+                "INSERT INTO title_catalog_meta (name, value) "
+                "VALUES ('default-titles-v1', '1')"
+            )
+            connection.execute(
+                "INSERT INTO title_catalog VALUES (14, 'custom', '내 칭호', '설명', 'total', 2)"
+            )
+
+        upgraded = list_title_definitions(self.db_path)
+        self.assertEqual(len(upgraded), 51)
+        self.assertEqual(upgraded[13]["id"], "custom")
+        self.assertEqual(len(list_title_definitions(self.db_path)), 51)
 
     def test_earned_titles_evaluate_total_streak_hard_and_monthly_conditions(self):
         records = [

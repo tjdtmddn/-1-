@@ -12,7 +12,7 @@ METRIC_LABELS = {
     "monthly": "월간 완료 미션",
 }
 
-DEFAULT_TITLES = (
+DEFAULT_TITLES_V1 = (
     ("completed-1", "첫걸음", "누적 미션 1회 완료", "total", 1),
     ("completed-10", "꾸준한 실천가", "누적 미션 10회 완료", "total", 10),
     ("completed-30", "미션 수집가", "누적 미션 30회 완료", "total", 30),
@@ -27,6 +27,48 @@ DEFAULT_TITLES = (
     ("monthly-20", "월간 개척자", "한 달에 미션 20회 완료", "monthly", 20),
     ("monthly-25", "월간 마스터", "한 달에 미션 25회 완료", "monthly", 25),
 )
+
+DEFAULT_TITLES_V2 = (
+    ("completed-2", "두 번째 발걸음", "누적 미션 2회 완료", "total", 2),
+    ("completed-5", "다섯 번의 약속", "누적 미션 5회 완료", "total", 5),
+    ("completed-15", "성실의 씨앗", "누적 미션 15회 완료", "total", 15),
+    ("completed-20", "꾸준함의 힘", "누적 미션 20회 완료", "total", 20),
+    ("completed-50", "반백의 도전자", "누적 미션 50회 완료", "total", 50),
+    ("completed-75", "일상 정복자", "누적 미션 75회 완료", "total", 75),
+    ("completed-150", "습관 설계자", "누적 미션 150회 완료", "total", 150),
+    ("completed-200", "미션의 달인", "누적 미션 200회 완료", "total", 200),
+    ("completed-300", "도전의 기록자", "누적 미션 300회 완료", "total", 300),
+    ("completed-500", "오백 번의 성취", "누적 미션 500회 완료", "total", 500),
+    ("completed-700", "칠백 번의 열정", "누적 미션 700회 완료", "total", 700),
+    ("completed-1000", "천 번의 기적", "누적 미션 1000회 완료", "total", 1000),
+    ("streak-2", "이틀의 약속", "2일 연속 미션 완료", "streak", 2),
+    ("streak-5", "작심오일", "5일 연속 미션 완료", "streak", 5),
+    ("streak-10", "열흘의 리듬", "10일 연속 미션 완료", "streak", 10),
+    ("streak-14", "2주 연속 도전자", "14일 연속 미션 완료", "streak", 14),
+    ("streak-21", "습관의 궤도", "21일 연속 미션 완료", "streak", 21),
+    ("streak-60", "두 달의 성실", "60일 연속 미션 완료", "streak", 60),
+    ("streak-90", "석 달의 끈기", "90일 연속 미션 완료", "streak", 90),
+    ("streak-100", "백일의 기적", "100일 연속 미션 완료", "streak", 100),
+    ("streak-365", "365일의 전설", "365일 연속 미션 완료", "streak", 365),
+    ("hard-2", "난관을 넘어서", "어려움 미션 2회 완료", "hard", 2),
+    ("hard-3", "도전의 연속", "어려움 미션 3회 완료", "hard", 3),
+    ("hard-5", "난관 돌파자", "어려움 미션 5회 완료", "hard", 5),
+    ("hard-15", "고난의 정복자", "어려움 미션 15회 완료", "hard", 15),
+    ("hard-20", "강철의 도전자", "어려움 미션 20회 완료", "hard", 20),
+    ("hard-50", "극한의 달인", "어려움 미션 50회 완료", "hard", 50),
+    ("hard-75", "불굴의 의지", "어려움 미션 75회 완료", "hard", 75),
+    ("hard-100", "어려움 백전백승", "어려움 미션 100회 완료", "hard", 100),
+    ("monthly-5", "월간 워밍업", "한 달에 미션 5회 완료", "monthly", 5),
+    ("monthly-8", "월간 활동가", "한 달에 미션 8회 완료", "monthly", 8),
+    ("monthly-12", "월간 열두 걸음", "한 달에 미션 12회 완료", "monthly", 12),
+    ("monthly-15", "월간 정진가", "한 달에 미션 15회 완료", "monthly", 15),
+    ("monthly-18", "월간 꾸준러", "한 달에 미션 18회 완료", "monthly", 18),
+    ("monthly-24", "월간 집중가", "한 달에 미션 24회 완료", "monthly", 24),
+    ("monthly-30", "월간 달인", "한 달에 미션 30회 완료", "monthly", 30),
+    ("monthly-31", "매일 실천가", "한 달에 미션 31회 완료", "monthly", 31),
+)
+
+DEFAULT_TITLES = DEFAULT_TITLES_V1 + DEFAULT_TITLES_V2
 
 
 def _ensure_title_tables(connection):
@@ -46,18 +88,42 @@ def _ensure_title_tables(connection):
             value TEXT NOT NULL
         )
     """)
-    seeded = connection.execute(
-        "SELECT 1 FROM title_catalog_meta WHERE name = 'default-titles-v1'"
-    ).fetchone()
-    if seeded is None:
-        connection.executemany(
-            "INSERT INTO title_catalog (title_id, name, description, metric, threshold) "
-            "VALUES (?, ?, ?, ?, ?)",
-            DEFAULT_TITLES,
+    for version, titles in (
+        ("default-titles-v1", DEFAULT_TITLES_V1),
+        ("default-titles-v2", DEFAULT_TITLES_V2),
+    ):
+        seeded = connection.execute(
+            "SELECT 1 FROM title_catalog_meta WHERE name = ?", (version,)
+        ).fetchone()
+        if seeded is None:
+            _insert_default_titles(connection, titles)
+            connection.execute(
+                "INSERT INTO title_catalog_meta (name, value) VALUES (?, '1')",
+                (version,),
+            )
+
+
+def _insert_default_titles(connection, titles):
+    existing_ids = {
+        title_id for title_id, in connection.execute(
+            "SELECT title_id FROM title_catalog"
         )
+    }
+    position = connection.execute(
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM title_catalog"
+    ).fetchone()[0]
+    for title in titles:
+        title_id = title[0]
+        if title_id in existing_ids:
+            continue
         connection.execute(
-            "INSERT INTO title_catalog_meta (name, value) VALUES ('default-titles-v1', '1')"
+            "INSERT INTO title_catalog "
+            "(position, title_id, name, description, metric, threshold) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (position, *title),
         )
+        existing_ids.add(title_id)
+        position += 1
 
 
 def _ensure_settings_table(connection):
