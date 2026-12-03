@@ -501,10 +501,15 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: window.mobile ? "설정" : "추첨 모션 설정"
+        title: "일반 설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
+            InkText {
+                Layout.fillWidth: true
+                text: "추첨 모션"
+                font.bold: true
+            }
             ButtonGroup { id: animationOptions }
             Repeater {
                 model: [
@@ -521,6 +526,27 @@ ApplicationWindow {
                     checked: controller.animationMode === modelData.mode
                     onClicked: controller.setAnimationMode(modelData.mode)
                 }
+            }
+            InkText {
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                text: "표시할 칭호"
+                font.bold: true
+            }
+            ComboBox {
+                objectName: "titleSelector"
+                Layout.fillWidth: true
+                model: controller.titleOptions
+                textRole: "name"
+                valueRole: "id"
+                currentIndex: {
+                    const index = controller.titleOptions.findIndex(
+                        item => item.id === controller.selectedTitleId
+                    )
+                    return index >= 0 ? index : 0
+                }
+                onActivated: controller.setSelectedTitle(currentValue)
+                Accessible.name: "표시할 칭호 선택"
             }
             ColumnLayout {
                 visible: window.mobile
@@ -645,7 +671,7 @@ ApplicationWindow {
             objectName: "mobileAppBar"
             visible: window.mobile
             Layout.fillWidth: true
-            Layout.preferredHeight: 64
+            Layout.preferredHeight: 76
             color: window.paper
 
             RowLayout {
@@ -679,13 +705,29 @@ ApplicationWindow {
                         font.pixelSize: 12
                     }
                 }
-                PaperButton {
-                    objectName: "mobileSettingsButton"
-                    Layout.minimumWidth: 52
-                    text: "설정"
-                    fill: "transparent"
-                    textColor: window.plum
-                    onClicked: animationSettings.open()
+                ColumnLayout {
+                    Layout.minimumWidth: 68
+                    Layout.preferredWidth: 84
+                    Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    spacing: 0
+                    PaperButton {
+                        objectName: "mobileSettingsButton"
+                        Layout.alignment: Qt.AlignRight
+                        Layout.minimumWidth: 52
+                        text: "설정"
+                        fill: "transparent"
+                        textColor: window.plum
+                        onClicked: animationSettings.open()
+                    }
+                    InkText {
+                        objectName: "mobileCurrentTitleName"
+                        Layout.fillWidth: true
+                        text: controller.currentTitle.name
+                        color: window.muted
+                        font.pixelSize: 10
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideRight
+                    }
                 }
             }
 
@@ -703,6 +745,7 @@ ApplicationWindow {
             Layout.preferredHeight: 120
 
             PaperButton {
+                id: animationSettingsButton
                 objectName: "animationSettingsButton"
                 anchors.top: parent.top
                 anchors.right: parent.right
@@ -715,6 +758,19 @@ ApplicationWindow {
                 implicitHeight: 30
                 font.pixelSize: 12
                 onClicked: animationSettings.open()
+            }
+
+            InkText {
+                objectName: "currentTitleName"
+                anchors.top: animationSettingsButton.bottom
+                anchors.topMargin: 3
+                anchors.right: animationSettingsButton.right
+                width: 146
+                text: "칭호: " + controller.currentTitle.name
+                color: window.muted
+                font.pixelSize: 11
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
             }
 
             Row {
@@ -882,55 +938,6 @@ ApplicationWindow {
                     PaperHeading {
                         Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: drawMotion.active ? "미션 추첨" : controller.daily.missionId ? "오늘의 미션" : "난이도 선택"
-                    }
-
-                    Rectangle {
-                        objectName: "currentTitleCard"
-                        Layout.fillWidth: true
-                        implicitHeight: titleContent.implicitHeight + 20
-                        radius: 12
-                        color: window.card
-                        border.color: window.edge
-                        ColumnLayout {
-                            id: titleContent
-                            width: parent.width - 20
-                            anchors.centerIn: parent
-                            spacing: 5
-                            InkText {
-                                Layout.fillWidth: true
-                                text: "내 칭호"
-                                color: window.muted
-                                font.pixelSize: 12
-                            }
-                            InkText {
-                                objectName: "currentTitleName"
-                                Layout.fillWidth: true
-                                text: controller.currentTitle.name
-                                font.bold: true
-                            }
-                            InkText {
-                                Layout.fillWidth: true
-                                text: controller.currentTitle.description
-                                color: window.muted
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 12
-                            }
-                            ComboBox {
-                                objectName: "titleSelector"
-                                Layout.fillWidth: true
-                                model: controller.titleOptions
-                                textRole: "name"
-                                valueRole: "id"
-                                currentIndex: {
-                                    const index = controller.titleOptions.findIndex(
-                                        item => item.id === controller.selectedTitleId
-                                    )
-                                    return index >= 0 ? index : 0
-                                }
-                                onActivated: controller.setSelectedTitle(currentValue)
-                                Accessible.name: "표시할 칭호 선택"
-                            }
-                        }
                     }
 
                     ColumnLayout {
