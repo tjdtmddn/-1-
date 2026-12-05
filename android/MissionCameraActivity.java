@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.util.Size;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -18,7 +19,9 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.CameraState;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.Preview;
@@ -52,8 +55,16 @@ public final class MissionCameraActivity extends ComponentActivity {
     private File directory;
     private PreviewView previewView;
     private Button shutter;
+    private Button switchCamera;
     private TextView notice;
+    private ProcessCameraProvider cameras;
+    private Camera camera;
+    private Preview preview;
     private ImageCapture capture;
+    private boolean hasFrontCamera;
+    private boolean hasBackCamera;
+    private boolean frontCamera;
+    private boolean takingPhoto;
     private boolean finished;
 
     public static void open(String path) {
@@ -140,11 +151,17 @@ public final class MissionCameraActivity extends ComponentActivity {
         cancel.setText("취소");
         cancel.setOnClickListener(view -> complete("cancelled"));
         actions.addView(cancel);
+        switchCamera = new Button(this);
+        switchCamera.setText("카메라 전환");
+        switchCamera.setVisibility(View.GONE);
+        switchCamera.setOnClickListener(view -> changeCamera());
+        actions.addView(switchCamera);
         shutter = new Button(this);
         shutter.setText("촬영하고 등록");
         shutter.setEnabled(false);
         shutter.setOnClickListener(view -> takePhoto());
         actions.addView(shutter);
+        previewView.getPreviewStreamState().observe(this, stream -> updateActions());
         screen.addView(actions, new LinearLayout.LayoutParams(-1, dp(68)));
         ViewCompat.setOnApplyWindowInsetsListener(screen, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -165,28 +182,15 @@ public final class MissionCameraActivity extends ComponentActivity {
                 return;
             }
             try {
-                ProcessCameraProvider cameras = provider.get();
-                CameraSelector selector = cameras.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
-                        ? CameraSelector.DEFAULT_BACK_CAMERA : CameraSelector.DEFAULT_FRONT_CAMERA;
-                if (!cameras.hasCamera(selector)) {
+                cameras = provider.get();
+                hasBackCamera = cameras.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA);
+                hasFrontCamera = cameras.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA);
+                if (!hasBackCamera && !hasFrontCamera) {
                     complete("unavailable");
                     return;
                 }
-                Preview preview = new Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
-                capture = new ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .setResolutionSelector(new ResolutionSelector.Builder()
-                                .setResolutionStrategy(new ResolutionStrategy(new Size(1920, 1440),
-                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
-                                .build())
-                        .build();
-                cameras.bindToLifecycle(this, selector, preview, capture);
-                previewView.getPreviewStreamState().observe(this, stream -> {
-                    if (!finished && stream == PreviewView.StreamState.STREAMING) {
-                        shutter.setEnabled(true);
-                    }
-                });
+                switchCamera.setVisibility(hasBackCamera && hasFrontCamera ? View.VISIBLE : View.GONE);
+                bindCamera(!hasBackCamera);
             } catch (Exception error) {
                 Log.e(TAG, "Unable to start camera preview", error);
                 complete("error");
@@ -194,18 +198,87 @@ public final class MissionCameraActivity extends ComponentActivity {
         }, ContextCompat.getMainExecutor(this));
     }
 
+    private void bindCamera(boolean useFrontCamera) {
+        shutter.setEnabled(false);
+        switchCamera.setEnabled(false);
+        unbindCamera();
+
+        Preview nextPreview = new Preview.Builder().build();
+        nextPreview.setSurfaceProvider(previewView.getSurfaceProvider());
+        ImageCapture nextCapture = new ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setResolutionSelector(new ResolutionSelector.Builder()
+                        .setResolutionStrategy(new ResolutionStrategy(new Size(1920, 1440),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                        .build())
+                .build();
+        CameraSelector selector = useFrontCamera ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA;
+        camera = cameras.bindToLifecycle(this, selector, nextPreview, nextCapture);
+        preview = nextPreview;
+        capture = nextCapture;
+        frontCamera = useFrontCamera;
+        notice.setText(frontCamera ? "전면 카메라" : "후면 카메라");
+        switchCamera.setText(frontCamera ? "후면으로" : "전면으로");
+        camera.getCameraInfo().getCameraState().observe(this, state -> updateActions());
+        updateActions();
+    }
+
+    private void unbindCamera() {
+        if (camera != null) {
+            camera.getCameraInfo().getCameraState().removeObservers(this);
+            cameras.unbind(preview, capture);
+            camera = null;
+            preview = null;
+            capture = null;
+        }
+    }
+
+    private void changeCamera() {
+        if (finished || takingPhoto || camera == null || !hasFrontCamera || !hasBackCamera) {
+            return;
+        }
+        boolean previousCamera = frontCamera;
+        try {
+            bindCamera(!previousCamera);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Unable to switch mission camera", error);
+            try {
+                bindCamera(previousCamera);
+                notice.setText("카메라를 전환할 수 없어요.");
+            } catch (RuntimeException retryError) {
+                Log.e(TAG, "Unable to restart the previous camera", retryError);
+                complete("error");
+            }
+        }
+    }
+
+    private void updateActions() {
+        boolean canUseCamera = camera != null && !takingPhoto && !finished;
+        CameraState state = camera == null ? null : camera.getCameraInfo().getCameraState().getValue();
+        shutter.setEnabled(canUseCamera && state != null && state.getType() == CameraState.Type.OPEN
+                && previewView.getPreviewStreamState().getValue() == PreviewView.StreamState.STREAMING);
+        switchCamera.setEnabled(canUseCamera && hasFrontCamera && hasBackCamera);
+    }
+
     private void takePhoto() {
         if (finished || capture == null || !shutter.isEnabled()) {
             return;
         }
-        shutter.setEnabled(false);
+        takingPhoto = true;
+        updateActions();
         notice.setText("사진을 저장하고 있어요.");
         if (previewView.getDisplay() != null) {
             capture.setTargetRotation(previewView.getDisplay().getRotation());
         }
         File rawPhoto = new File(directory, "capture.jpg");
-        File uploadPhoto = new File(directory, "mission.jpg");
-        capture.takePicture(new ImageCapture.OutputFileOptions.Builder(rawPhoto).build(),
+        File registeredPhoto = new File(directory, "mission.jpg");
+        ImageCapture.Metadata metadata = new ImageCapture.Metadata();
+        // Match the front-camera preview; ImageDecoder applies the resulting EXIF transform.
+        metadata.setReversedHorizontal(frontCamera);
+        ImageCapture.OutputFileOptions options = new ImageCapture.OutputFileOptions.Builder(rawPhoto)
+                .setMetadata(metadata)
+                .build();
+        capture.takePicture(options,
                 ContextCompat.getMainExecutor(this), new ImageCapture.OnImageSavedCallback() {
                     @Override
                     public void onImageSaved(ImageCapture.OutputFileResults output) {
@@ -215,7 +288,7 @@ public final class MissionCameraActivity extends ComponentActivity {
                             photoWorker.execute(() -> {
                                 boolean prepared = false;
                                 try {
-                                    prepareUploadPhoto(rawPhoto, uploadPhoto);
+                                    prepareRegisteredPhoto(rawPhoto, registeredPhoto);
                                     prepared = true;
                                 } catch (IOException | RuntimeException error) {
                                     Log.e(TAG, "Unable to prepare mission photo", error);
@@ -225,7 +298,7 @@ public final class MissionCameraActivity extends ComponentActivity {
                                 boolean success = prepared;
                                 runOnUiThread(() -> {
                                     if (finished || isDestroyed()) {
-                                        uploadPhoto.delete();
+                                        registeredPhoto.delete();
                                     } else {
                                         complete(success ? "saved" : "unreadable");
                                     }
@@ -245,7 +318,7 @@ public final class MissionCameraActivity extends ComponentActivity {
                 });
     }
 
-    private static void prepareUploadPhoto(File source, File destination) throws IOException {
+    private static void prepareRegisteredPhoto(File source, File destination) throws IOException {
         // Android's decoder applies the camera's EXIF orientation before re-encoding.
         Bitmap photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source), (decoder, info, input) -> {
             Size size = info.getSize();
@@ -268,7 +341,7 @@ public final class MissionCameraActivity extends ComponentActivity {
                     return;
                 }
             }
-            throw new IOException("The encoded mission photo exceeds the upload limit");
+            throw new IOException("The encoded mission photo exceeds the size limit");
         } finally {
             photo.recycle();
         }
@@ -276,6 +349,7 @@ public final class MissionCameraActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        unbindCamera();
         photoWorker.shutdown();
         super.onDestroy();
     }
