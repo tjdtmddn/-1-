@@ -139,7 +139,7 @@ jobs:
             sleep 2
           done
           adb shell getprop sys.boot_completed | tr -d '\r' | grep -x 1
-          adb install --abi arm64-v8a "$RUNNER_TEMP/smoke.apk"
+          adb install --no-incremental --abi arm64-v8a "$RUNNER_TEMP/smoke.apk"
       - name: Check the app opens and stays in the foreground
         run: |
           package=org.dailymission.dailymission
@@ -147,7 +147,7 @@ jobs:
           timeout 60 adb shell am start -W -n "$package/org.kivy.android.PythonActivity" || true
           sleep 20
           adb logcat -d -v brief > "$RUNNER_TEMP/startup.log"
-          grep -E 'PythonActivity|org.dailymission|Traceback|ModuleNotFound|ImportError|FATAL EXCEPTION|Fatal signal|QQml|NoClassDefFound|UnsatisfiedLink' "$RUNNER_TEMP/startup.log" | tail -n 100 || true
+          grep -E 'PythonActivity|org.dailymission|Traceback|ModuleNotFound|ImportError|FATAL EXCEPTION|Fatal signal|QQml|NoClassDefFound|UnsatisfiedLink|F/DEBUG|I/python|V/python|E/python' "$RUNNER_TEMP/startup.log" | tail -n 100 || true
           adb shell pidof "$package"
           adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*org\.dailymission\.dailymission"
           adb exec-out screencap -p > "$RUNNER_TEMP/android-startup.png"

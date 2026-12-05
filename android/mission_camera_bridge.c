@@ -1,11 +1,53 @@
 #include <jni.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 static JavaVM *java_vm;
 static jclass camera_activity;
 static jmethodID open_camera;
 static jclass update_activity;
 static jmethodID install_update;
+
+static int set_bootstrap_variable(JNIEnv *env, jobjectArray values, jsize index)
+{
+    jstring name = (*env)->GetObjectArrayElement(env, values, index);
+    if (!name)
+        return 0;
+    jstring value = (*env)->GetObjectArrayElement(env, values, index + 1);
+    const char *key = value ? (*env)->GetStringUTFChars(env, name, NULL) : NULL;
+    const char *text = key ? (*env)->GetStringUTFChars(env, value, NULL) : NULL;
+    const int ok = text && setenv(key, text, 0) == 0;
+    if (text)
+        (*env)->ReleaseStringUTFChars(env, value, text);
+    if (key)
+        (*env)->ReleaseStringUTFChars(env, name, key);
+    if (value)
+        (*env)->DeleteLocalRef(env, value);
+    (*env)->DeleteLocalRef(env, name);
+    return ok;
+}
+
+static int ensure_bootstrap_environment(JNIEnv *env, jclass activity)
+{
+    // An ARM native bridge can have a different environment from the Java process's libc.
+    if (getenv("ANDROID_ARGUMENT"))
+        return 1;
+
+    jmethodID bootstrap = (*env)->GetStaticMethodID(env, activity, "bootstrapEnvironment",
+                                                  "()[Ljava/lang/String;");
+    if (!bootstrap)
+        return 0;
+    jobjectArray values = (*env)->CallStaticObjectMethod(env, activity, bootstrap);
+    if ((*env)->ExceptionCheck(env) || !values)
+        return 0;
+
+    const jsize count = (*env)->GetArrayLength(env, values);
+    int ok = count > 0 && count % 2 == 0;
+    for (jsize index = 0; ok && index < count; index += 2)
+        ok = set_bootstrap_variable(env, values, index);
+    (*env)->DeleteLocalRef(env, values);
+    return ok;
+}
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
 {
@@ -15,6 +57,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
         return JNI_ERR;
     jclass local = (*env)->FindClass(env, "org/dailymission/camera/MissionCameraActivity");
     if (!local)
+        return JNI_ERR;
+    if (!ensure_bootstrap_environment(env, local))
         return JNI_ERR;
     camera_activity = (*env)->NewGlobalRef(env, local);
     (*env)->DeleteLocalRef(env, local);

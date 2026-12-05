@@ -67,6 +67,24 @@ public final class MissionCameraActivity extends ComponentActivity {
     private boolean takingPhoto;
     private boolean finished;
 
+    public static String[] bootstrapEnvironment() {
+        PythonActivity host = PythonActivity.mActivity;
+        if (host == null) {
+            return null;
+        }
+        String root = host.getAppRoot();
+        return new String[]{
+                "ANDROID_ENTRYPOINT", host.getEntryPoint(root),
+                "ANDROID_ARGUMENT", root,
+                "ANDROID_APP_PATH", root,
+                "ANDROID_PRIVATE", host.getFilesDir().getAbsolutePath(),
+                "ANDROID_UNPACK", root,
+                "PYTHONHOME", root,
+                "PYTHONPATH", root + ":" + root + "/lib",
+                "PYTHONOPTIMIZE", "2"
+        };
+    }
+
     public static void open(String path) {
         PythonActivity host = PythonActivity.mActivity;
         if (host == null || host.isFinishing()) {
