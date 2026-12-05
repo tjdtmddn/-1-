@@ -29,6 +29,13 @@ def configure_qt_library_order(resources, camera_library):
         raise RuntimeError("The Android Qt loader is missing its C++ runtime or Qt Core.")
     qt_libraries[:] = ordered
 
+    # Python extension modules are imported from the Python bundle. Android's
+    # package manager need not extract their non-lib-prefixed copies from lib/.
+    for item in local_libraries.findall("item"):
+        filename = (item.text or "").partition(";")[2]
+        if filename.endswith(".abi3.so") and not filename.startswith("lib"):
+            local_libraries.remove(item)
+
     entry = f"arm64-v8a;{camera_library}"
     if not any(item.text == entry for item in local_libraries.findall("item")):
         ElementTree.SubElement(local_libraries, "item").text = entry
