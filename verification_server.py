@@ -125,6 +125,9 @@ class VerificationHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             self.reply(HTTPStatus.OK, {"status": "ok"})
+        elif self.path == SYNC_PATH + "/status":
+            ready = getattr(self.server, "sync_storage", None) is not None
+            self.reply(HTTPStatus.OK, {"enabled": ready, "protocol": 1})
         else:
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 
@@ -212,7 +215,7 @@ def _configured_sync(preview):
         path = os.environ.get("DAILY_MISSION_SYNC_DB", "").strip()
         codes = [code.strip() for code in os.environ.get("DAILY_MISSION_SYNC_CODES", "").split(",") if code.strip()]
         if not path or not codes or any(not valid_code(code) for code in codes):
-            raise SystemExit("Set DAILY_MISSION_SYNC_DB and valid DAILY_MISSION_SYNC_CODES for the local preview.")
+            raise ValueError("Set DAILY_MISSION_SYNC_DB and valid DAILY_MISSION_SYNC_CODES for the local preview.")
         profiles = {code_fingerprint(code): code_fingerprint(code) for code in codes}
         return SyncStorage(path), profiles
     raw_profiles = os.environ.get("DAILY_MISSION_SYNC_PROFILES", "").strip()
@@ -226,7 +229,7 @@ def _configured_sync(preview):
                 or len(set(definitions.values())) != len(definitions)):
             raise ValueError
     except ValueError:
-        raise SystemExit("Configure a PostgreSQL URL and a valid DAILY_MISSION_SYNC_PROFILES map.") from None
+        raise ValueError("Configure a PostgreSQL URL and a valid DAILY_MISSION_SYNC_PROFILES map.") from None
     return SyncStorage(database_url=database_url), {code_fingerprint(code): name for name, code in definitions.items()}
 
 
@@ -242,12 +245,19 @@ def main():
     public_limit = int(os.environ.get("DAILY_MISSION_VERIFY_PUBLIC_LIMIT", "0"))
     if public_limit < 0:
         raise SystemExit("DAILY_MISSION_VERIFY_PUBLIC_LIMIT must be zero or a positive integer.")
-    storage, profiles = _configured_sync(preview)
+    try:
+        storage, profiles = _configured_sync(preview)
+        shared_teams = SharedTeamStore(storage) if storage else None
+    except (OSError, ValueError, ImportError, sqlite3.Error):
+        if preview:
+            raise
+        print("History sync is disabled. Check the PostgreSQL connection and sync profile settings.")
+        storage, profiles, shared_teams = None, {}, None
     with ThreadingHTTPServer((host, port), VerificationHandler) as server:
         server.access_token = access_token
         server.public_quota = PublicVerificationQuota(public_limit)
         server.sync_storage = storage
-        server.shared_teams = SharedTeamStore(storage) if storage else None
+        server.shared_teams = shared_teams
         server.sync_profiles = profiles
         if preview:
             print(f"Local history sync listening on http://{host}:{port}{SYNC_PATH}")

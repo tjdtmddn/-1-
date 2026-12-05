@@ -13,3 +13,7 @@ services:
         sync: false
       - key: DAILY_MISSION_VERIFY_TOKEN
         sync: false
+      - key: DAILY_MISSION_SYNC_DATABASE_URL
+        sync: false
+      - key: DAILY_MISSION_SYNC_PROFILES
+        sync: false
