@@ -27,6 +27,8 @@ DIGEST = re.compile(r"sha256:([0-9a-fA-F]{64})")
 MAX_RESPONSE_SIZE = 1024 * 1024
 MAX_APK_SIZE = 512 * 1024 * 1024
 DOWNLOAD_CHUNK = 256 * 1024
+MAX_DOWNLOAD_REDIRECTS = 5
+DOWNLOAD_REDIRECT_CODES = {301, 302, 303, 307, 308}
 ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 LOGGER = logging.getLogger(__name__)
 
@@ -247,29 +249,33 @@ class AppUpdater(QObject):
         self._download_failed = False
         self._progress = 0
         self._set_state("downloading")
-        request = QNetworkRequest(QUrl(release.url))
+        self._deadline.start(600_000)
+        self._request_download(QUrl(release.url), release, redirects=0)
+
+    def _request_download(self, url, release, *, redirects):
+        request = QNetworkRequest(url)
         request.setRawHeader(b"User-Agent", b"DailyMission")
         request.setRawHeader(b"Accept-Encoding", b"identity")
         request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
-                             QNetworkRequest.RedirectPolicy.UserVerifiedRedirectPolicy)
+                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
         request.setTransferTimeout(30000)
         reply = self._network.get(request)
         self._request = reply
         reply.setReadBufferSize(DOWNLOAD_CHUNK)
-        reply.redirected.connect(lambda url: reply.redirectAllowed.emit() if allowed_download_url(url) else reply.abort())
         reply.readyRead.connect(lambda: self._read_download(reply, release))
-        reply.finished.connect(lambda: self._finish_download(reply, release))
-        self._deadline.start(600_000)
+        reply.finished.connect(lambda: self._finish_download(reply, release, redirects))
 
     def _read_download(self, reply, release):
         if reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) != 200:
+            reply.readAll()
             return
         while reply.bytesAvailable():
             chunk = bytes(reply.read(DOWNLOAD_CHUNK))
             if (not chunk or self._download_bytes + len(chunk) > release.size
                     or self._download_file.write(chunk) != len(chunk)):
                 self._download_failed = True
-                reply.abort()
+                if reply.isRunning():
+                    reply.abort()
                 return
             self._download_hash.update(chunk)
             self._download_bytes += len(chunk)
@@ -278,13 +284,25 @@ class AppUpdater(QObject):
             self._progress = progress
             self.changed.emit()
 
-    def _finish_download(self, reply, release):
+    def _finish_download(self, reply, release, redirects):
+        status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+        no_error = reply.error() == QNetworkReply.NetworkError.NoError
+        if no_error and status in DOWNLOAD_REDIRECT_CODES and redirects < MAX_DOWNLOAD_REDIRECTS:
+            location = reply.attribute(QNetworkRequest.Attribute.RedirectionTargetAttribute)
+            if isinstance(location, QUrl) and not location.isEmpty():
+                destination = reply.url().resolved(location)
+                if allowed_download_url(destination):
+                    reply.deleteLater()
+                    self._request_download(destination, release, redirects=redirects + 1)
+                    return
+
         self._deadline.stop()
         self._request = None
+        if no_error and status == 200 and not self._download_failed:
+            self._read_download(reply, release)
         target = self._download_file
         self._download_file = None
-        success = (not self._download_failed and reply.error() == QNetworkReply.NetworkError.NoError
-                   and reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) == 200
+        success = (not self._download_failed and no_error and status == 200
                    and self._download_bytes == release.size
                    and self._download_hash.hexdigest() == release.sha256
                    and target.commit())

@@ -6,6 +6,35 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 
+# Qt's Android loader invokes JNI_OnLoad in resource-array order, independently of ELF dependencies.
+QT_JNI_ORDER = ("c++_shared", "Qt6Core", "Qt6Gui", "Qt6Network", "Qt6OpenGL",
+                "Qt6Qml", "Qt6Quick", "Qt6QuickControls2")
+
+
+def configure_qt_library_order(resources, camera_library):
+    tree = ElementTree.parse(resources)
+    root = tree.getroot()
+    qt_libraries = root.find("array[@name='qt_libs']")
+    local_libraries = root.find("array[@name='load_local_libs']")
+    if qt_libraries is None or local_libraries is None:
+        raise RuntimeError("The Android Qt loader is missing library arrays.")
+
+    def module(item):
+        return (item.text or "").partition(";")[2].removesuffix("_arm64-v8a")
+
+    order = {name: index for index, name in enumerate(QT_JNI_ORDER)}
+    items = qt_libraries.findall("item")
+    ordered = sorted(items, key=lambda item: order.get(module(item), len(order)))
+    if [module(item) for item in ordered[:2]] != ["c++_shared", "Qt6Core"]:
+        raise RuntimeError("The Android Qt loader is missing its C++ runtime or Qt Core.")
+    qt_libraries[:] = ordered
+
+    entry = f"arm64-v8a;{camera_library}"
+    if not any(item.text == entry for item in local_libraries.findall("item")):
+        ElementTree.SubElement(local_libraries, "item").text = entry
+    tree.write(resources, encoding="utf-8", xml_declaration=True)
+
+
 def register_native_camera(sources, libraries, ndk):
     camera_library = "libdaily_mission_camera.so"
     compiler = next(Path(ndk).glob("toolchains/llvm/prebuilt/*/bin/aarch64-linux-android28-clang"))
@@ -13,15 +42,7 @@ def register_native_camera(sources, libraries, ndk):
                     "-Wl,-z,max-page-size=16384", "-Wl,-soname," + camera_library,
                     str(sources / "mission_camera_bridge.c"), "-o", str(libraries / camera_library)], check=True)
 
-    resources = Path("src/main/res/values/libs.xml")
-    tree = ElementTree.parse(resources)
-    local_libraries = tree.getroot().find("array[@name='load_local_libs']")
-    if local_libraries is None:
-        raise RuntimeError("The Android Qt loader has no local library array.")
-    entry = f"arm64-v8a;{camera_library}"
-    if not any(item.text == entry for item in local_libraries.findall("item")):
-        ElementTree.SubElement(local_libraries, "item").text = entry
-        tree.write(resources, encoding="utf-8", xml_declaration=True)
+    configure_qt_library_order(Path("src/main/res/values/libs.xml"), camera_library)
 
     java = Path("src/main/java/org/dailymission/camera")
     java.mkdir(parents=True, exist_ok=True)
