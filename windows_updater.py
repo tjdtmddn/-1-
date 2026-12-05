@@ -70,6 +70,8 @@ def prepare_windows_update(archive: Path, install_dir: Path, version: str) -> Pa
 
 
 def launch_windows_update(staging: Path, executable: Path):
+    from ctypes import windll
+
     config = {"stage": str(staging), "executable": str(executable), "pid": os.getpid()}
     arguments = base64.b64encode(json.dumps(config).encode("utf-8")).decode("ascii")
     command = (
@@ -78,11 +80,24 @@ def launch_windows_update(staging: Path, executable: Path):
         + Path(__file__).with_name("windows_update.ps1").read_text(encoding="utf-8")
     )
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    subprocess.Popen(
-        [str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand",
-         base64.b64encode(command.encode("utf-16-le")).decode("ascii")],
-        cwd=staging.parent, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
+    runtime = getattr(sys, "_MEIPASS", None)
+    environment = os.environ.copy()
+    if runtime:
+        root = Path(runtime)
+        environment["PATH"] = os.pathsep.join(
+            entry for entry in environment.get("PATH", "").split(os.pathsep)
+            if entry and not Path(entry).is_relative_to(root)
+        )
+        windll.kernel32.SetDllDirectoryW(None)
+    try:
+        subprocess.Popen(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand",
+             base64.b64encode(command.encode("utf-16-le")).decode("ascii")],
+            cwd=staging.parent, env=environment, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    finally:
+        if runtime:
+            windll.kernel32.SetDllDirectoryW(str(runtime))
 
 
 def signal_windows_update_ready():

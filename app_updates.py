@@ -46,23 +46,23 @@ def allowed_download_url(url: QUrl) -> bool:
 
 def latest_release(releases: list, tag_prefix: str, asset_name: str) -> AppRelease | None:
     best = None
-    best_version = (-1, -1, -1)
+    best_key = (-1, -1, -1, False)
     for release in releases:
         if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
             continue
         tag = release.get("tag_name")
-        if not isinstance(tag, str) or not tag.startswith(tag_prefix):
+        if not isinstance(tag, str) or not tag.startswith(("v", tag_prefix)):
             continue
-
-        version = tag.removeprefix(tag_prefix)
+        shared = tag.startswith("v")
+        version = tag.removeprefix("v" if shared else tag_prefix)
         match = VERSION.fullmatch(version)
         assets = release.get("assets")
         if match is None or not isinstance(assets, list):
             continue
 
-        number = tuple(map(int, match.groups()))
+        key = (*map(int, match.groups()), shared)
         url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{asset_name}"
-        if number <= best_version:
+        if key <= best_key:
             continue
         for asset in assets:
             if (not isinstance(asset, dict) or asset.get("name") != asset_name
@@ -72,7 +72,7 @@ def latest_release(releases: list, tag_prefix: str, asset_name: str) -> AppRelea
             match_digest = DIGEST.fullmatch(digest) if isinstance(digest, str) else None
             if type(size) is int and 0 < size <= MAX_APK_SIZE and match_digest:
                 best = AppRelease(version, url, size, match_digest[1].lower())
-                best_version = number
+                best_key = key
                 break
     return best
 

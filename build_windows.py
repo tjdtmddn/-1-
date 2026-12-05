@@ -1,5 +1,6 @@
 """Build a portable Windows app and its GitHub release archive."""
 
+import argparse
 import json
 from pathlib import Path
 from shutil import copytree
@@ -16,7 +17,9 @@ def main():
     if sys.platform != "win32":
         raise SystemExit("Run this build on Windows.")
     root = Path(__file__).resolve().parent
-    destination = root / "dist" / f"windows-v{APP_VERSION}"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=root / "dist" / f"windows-v{APP_VERSION}")
+    destination = parser.parse_args().output.resolve()
     if destination.exists():
         raise SystemExit(f"Build directory already exists: {destination}")
 

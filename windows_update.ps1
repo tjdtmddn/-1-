@@ -19,6 +19,7 @@ $hadRuntime = $false
 $placedProgram = $false
 $placedRuntime = $false
 $newApp = $null
+$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
 
 try {
     $previous = Get-Process -Id ([int]$config.pid) -ErrorAction SilentlyContinue

@@ -53,13 +53,13 @@ PIN은 공백 없이 숫자 4~8자리여야 합니다. 유효하지 않은 값�
 
 설정에서 **업데이트 확인**을 누르거나 앱에 새 버전이 표시되면 **업데이트**를 누릅니다. 앱이 APK를 내려받아 크기와 SHA-256을 확인한 뒤 안드로이드 설치 화면을 엽니다. 처음에는 이 앱의 설치를 허용하고 안드로이드가 띄우는 설치 확인을 진행합니다. 설치가 끝나면 앱이 다시 열리며, 기기에서 자동으로 여는 것을 제한하면 설치 화면에서 **열기**를 누릅니다.
 
-배포할 때는 기존 앱과 동일한 키로 서명하고 버전 코드가 더 높은 APK를 `android-v<버전>` 공개 릴리즈에 `daily-mission-android.apk`라는 이름으로 첨부합니다. 앱은 GitHub가 제공하는 APK의 SHA-256과 버전, 서명을 확인합니다.
+배포할 때는 기존 앱과 동일한 키로 서명하고 버전 코드가 더 높은 APK를 `v<버전>` 공개 릴리즈에 `daily-mission-android.apk`라는 이름으로 첨부합니다. 같은 릴리즈에 Windows ZIP도 첨부할 수 있습니다. 앱은 GitHub가 제공하는 APK의 SHA-256과 버전, 서명을 확인합니다.
 
 ### Windows 앱 내 업데이트
 
 설정의 **업데이트 확인**에서 새 버전이 표시되면 **업데이트**를 누릅니다. 앱이 배포 ZIP을 내려받아 검증하고 종료한 뒤, 실행 파일과 `runtime` 폴더를 교체해 다시 엽니다. 미션 기록과 개인 설정은 그대로 사용합니다. 새 앱을 여는 데 실패하면 이전 실행 파일과 실행 폴더를 복원합니다.
 
-배포할 때는 Windows에서 `python -m pip install -r requirements.txt pyinstaller`를 실행한 뒤 `python build_windows.py`로 빌드합니다. 생성된 `daily-mission-windows-x64.zip` 파일을 `windows-v<버전>` 공개 릴리즈에 첨부합니다. 이 업데이트 방식은 0.1.10이 설치된 Windows 앱부터 사용할 수 있습니다.
+배포할 때는 Windows에서 `python -m pip install -r requirements.txt pyinstaller`를 실행한 뒤 `python build_windows.py`로 빌드합니다. 생성된 `daily-mission-windows-x64.zip` 파일을 APK와 같은 `v<버전>` 공개 릴리즈에 첨부합니다. 이 업데이트 방식은 공통 태그를 지원하는 0.1.10 Windows 앱부터 사용할 수 있습니다.
 
 ### 미션 관리 규칙
 
