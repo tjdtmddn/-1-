@@ -87,7 +87,7 @@ def parse_args():
     return args
 
 
-def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
+def configure_buildozer(spec: Path, pyside_wheel: Path, *, prepared_sdk=False) -> None:
     versions = run_path(str(PROJECT / "app_version.py"))
     config = ConfigParser(interpolation=None)
     if not config.read(spec, encoding="utf-8") or not config.has_section("app"):
@@ -100,6 +100,8 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
     app["android.enable_androidx"] = "True"
+    if prepared_sdk:
+        app["android.skip_update"] = "True"
     dependencies = [item.strip() for item in app.get("android.gradle_dependencies", "").split(",") if item.strip()]
     dependencies += [f"androidx.camera:{module}:{CAMERAX_VERSION}"
                      for module in ("camera-camera2", "camera-lifecycle", "camera-view")]
@@ -150,7 +152,8 @@ def main() -> None:
         source = Path(temporary) / "src"
         stage_app(source)
         subprocess.run(command, cwd=source, check=True)
-        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve())
+        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve(),
+                             prepared_sdk=args.sdk_path is not None)
         buildozer = shutil.which("buildozer")
         if buildozer is None:
             raise RuntimeError("Buildozer was not installed in the active environment.")

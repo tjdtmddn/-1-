@@ -55,6 +55,12 @@ PIN은 공백 없이 숫자 4~8자리여야 합니다. 유효하지 않은 값�
 
 배포할 때는 기존 앱과 동일한 키로 서명하고 버전 코드가 더 높은 APK를 `android-v<버전>` 공개 릴리즈에 `daily-mission-android.apk`라는 이름으로 첨부합니다. 앱은 GitHub가 제공하는 APK의 SHA-256과 버전, 서명을 확인합니다.
 
+### Windows 앱 내 업데이트
+
+설정의 **업데이트 확인**에서 새 버전이 표시되면 **업데이트**를 누릅니다. 앱이 배포 ZIP을 내려받아 검증하고 종료한 뒤, 실행 파일과 `runtime` 폴더를 교체해 다시 엽니다. 미션 기록과 개인 설정은 그대로 사용합니다. 새 앱을 여는 데 실패하면 이전 실행 파일과 실행 폴더를 복원합니다.
+
+배포할 때는 Windows에서 `python -m pip install -r requirements.txt pyinstaller`를 실행한 뒤 `python build_windows.py`로 빌드합니다. 생성된 `daily-mission-windows-x64.zip` 파일을 `windows-v<버전>` 공개 릴리즈에 첨부합니다. 이 업데이트 방식은 0.1.10이 설치된 Windows 앱부터 사용할 수 있습니다.
+
 ### 미션 관리 규칙
 
 - 미션 내용은 공백을 정리한 뒤 1~120자로 제한됩니다.

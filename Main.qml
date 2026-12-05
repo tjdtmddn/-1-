@@ -401,7 +401,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: window.mobile ? "설정" : "추첨 모션 설정"
+        title: controller.updater.enabled ? "설정" : "추첨 모션 설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
@@ -423,7 +423,7 @@ ApplicationWindow {
                 }
             }
             ColumnLayout {
-                visible: window.mobile
+                visible: controller.updater.enabled
                 Layout.fillWidth: true
                 spacing: 6
                 InkText {
@@ -660,7 +660,7 @@ ApplicationWindow {
 
     Timer {
         interval: 900
-        running: window.mobile
+        running: controller.updater.enabled
         repeat: false
         onTriggered: controller.updater.check()
     }
@@ -855,9 +855,9 @@ ApplicationWindow {
 
         Rectangle {
             objectName: "androidUpdateBanner"
-            visible: window.mobile && !!controller.updater.availableVersion
+            visible: controller.updater.enabled && !!controller.updater.availableVersion
                 && (window.showUpdateBanner || controller.updater.state === "downloading"
-                    || controller.updater.state === "installing")
+                    || controller.updater.state === "preparing" || controller.updater.state === "installing")
             Layout.fillWidth: true
             Layout.leftMargin: window.bodyGutter + window.railWidth
             Layout.rightMargin: window.bodyGutter

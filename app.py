@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from app_updates import AndroidUpdater
+from app_updates import AppUpdater
 from draw import draw_mission
 from draw_storage import (
     DailyDraw,
@@ -49,7 +49,7 @@ class MissionController(QObject):
 
     def __init__(self):
         super().__init__()
-        self._updater = AndroidUpdater(self.mobile, self)
+        self._updater = AppUpdater(self.mobile, self)
         self._settings = QSettings("DailyMission", "DailyMission")
         self._photo_verifier = PhotoVerifier(self._settings, self)
         self._photo_verifier.finished.connect(self._photo_finished)
@@ -580,6 +580,10 @@ def main():
     engine = create_window(controller)
     if not engine.rootObjects():
         return 1
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from windows_updater import signal_windows_update_ready
+
+        signal_windows_update_ready()
     return application.exec()
 
 

@@ -52,11 +52,23 @@ jobs:
       - name: Build unsigned release APK
         run: |
           wheels="$RUNNER_TEMP/qt-android-wheels"
-          python android/build_apk.py --release \
-            --wheel-pyside "$wheels/pyside6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
-            --wheel-shiboken "$wheels/shiboken6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
-            --sdk-path "$ANDROID_HOME" \
-            --ndk-path "$ANDROID_HOME/ndk/28.2.13676358"
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if python android/build_apk.py --release \
+              --wheel-pyside "$wheels/pyside6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
+              --wheel-shiboken "$wheels/shiboken6-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl" \
+              --sdk-path "$ANDROID_HOME" \
+              --ndk-path "$ANDROID_HOME/ndk/28.2.13676358" \
+              2>&1 | tee "$RUNNER_TEMP/android-apk-build.log"; then
+              break
+            fi
+            if ! grep -Eq "Received status code 429|Too Many Requests" "$RUNNER_TEMP/android-apk-build.log" \
+              || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Maven Central rate-limited the build; retrying after a cooldown."
+            sleep $((attempt * 60))
+          done
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/daily-mission-android-unsigned.apk | sed -n '/^package:/p; /^native-code:/p'
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump --values resources dist/daily-mission-android-unsigned.apk | awk '/resource .*:array\/load_local_libs: <bag>/{inside=1;next} /resource /{inside=0} inside && /arm64-v8a;libdaily_mission_camera.so/{found=1} END{exit !found}'
       - uses: actions/upload-artifact@v4
