@@ -1,12 +1,10 @@
 import calendar
 import sqlite3
 import sys
-import tempfile
 from datetime import date
 from pathlib import Path
-from uuid import uuid4
 
-from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
+from PySide6.QtCore import QObject, Property, QSettings, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -24,7 +22,6 @@ from draw_storage import (
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
 from mission_history import HistoryFormatError
 from missions import DIFFICULTIES, MISSION_TYPE_LABELS, MISSION_TYPES
-from monthly_history import group_records_by_month
 from photo_verifier import PhotoVerifier
 from admin_auth import get_admin_pin, MAX_PIN_ATTEMPTS
 from team_controller import TeamController
@@ -45,10 +42,9 @@ class MissionController(QObject):
     catalog_changed = Signal()
     title_catalog_changed = Signal()
     admin_changed = Signal()
-animation_mode_changed = Signal()
+    animation_mode_changed = Signal()
 
     ANIMATION_MODES = ("dice", "ball", "scratch")
-    verification_changed = Signal()
     titles_changed = Signal()
 
     def __init__(self):
@@ -67,7 +63,6 @@ animation_mode_changed = Signal()
         self._daily = {}
         self._today_draws = {}
         self._records = []
-        self._monthly_records = {}
         self._catalog = []
         self._title_catalog = []
         self._earned_titles = []
@@ -76,10 +71,6 @@ animation_mode_changed = Signal()
         self._error = ""
         self._admin_unlocked = False
         self._pin_attempts = 0
-        self._verifying = False
-        self._verification_message = ""
-        self._verification_thread = None
-        self._pending_verification_draw = None
         self.refresh()
 
     @Property(bool, constant=True)
@@ -120,14 +111,6 @@ animation_mode_changed = Signal()
     @Property(bool, notify=admin_changed)
     def pinLocked(self):
         return self._pin_attempts >= MAX_PIN_ATTEMPTS
-
-    @Property(bool, notify=verification_changed)
-    def verifying(self):
-        return self._verifying
-
-    @Property(str, notify=verification_changed)
-    def verificationMessage(self):
-        return self._verification_message
 
     @Slot(str, result=bool)
     def verifyAdminPin(self, pin):
@@ -200,6 +183,7 @@ animation_mode_changed = Signal()
             return
         if mission_type != self._mission_type:
             self._mission_type = mission_type
+            self._photo_status = ""
             self._daily = self._today_draws.get(mission_type, {})
             self.changed.emit()
             self.catalog_changed.emit()
@@ -364,14 +348,6 @@ animation_mode_changed = Signal()
         return f"{self._month.year}년"
 
     @Property("QVariantList", notify=calendar_changed)
-    def monthRecords(self):
-        return list(self._monthly_records.get((self._month.year, self._month.month), {}).values())
-
-    @Property(int, notify=calendar_changed)
-    def monthCompleted(self):
-        return sum(record["completed"] for record in self.monthRecords)
-
-    @Property("QVariantList", notify=calendar_changed)
     def calendarDays(self):
         days = []
         for week in calendar.Calendar().monthdayscalendar(self._month.year, self._month.month):
@@ -409,7 +385,7 @@ animation_mode_changed = Signal()
             self._month = current.replace(day=1)
             self._mission_type = "personal"
             self._daily = {}
-self._photo_status = ""
+            self._photo_status = ""
             self._today_draws = {}
         try:
             records = list_records()
@@ -443,7 +419,6 @@ self._photo_status = ""
             self._title_catalog = title_catalog
             self.title_catalog_changed.emit()
         self._records = [self._snapshot(record) for record in records]
-self._monthly_records = group_records_by_month({record["date"]: record for record in self._records})
         self._earned_titles = earned
         self._selected_title_id = selected_title_id
         self.titles_changed.emit()
@@ -488,22 +463,63 @@ self._monthly_records = group_records_by_month({record["date"]: record for recor
         self.refresh()
         return bool(self._daily)
 
+    @Slot(str, result=bool)
+    def rerollToday(self, difficulty):
+        if not self._admin_unlocked:
+            self._set_error("관리자 인증 후 다시 뽑을 수 있어요.")
+            return False
+        if self._today != date.today():
+            self.refresh()
+            return False
+        current_id = self._daily.get("missionId")
+        if not current_id or self._daily.get("completed") or self._photo_verifier.busy:
+            return False
+        try:
+            candidates = [mission for mission in active_missions(mission_type=self._mission_type)
+                          if mission.id != current_id]
+            mission = draw_mission(candidates, difficulty)
+        except (sqlite3.Error, OSError):
+            self._set_error("미션 목록을 열 수 없어요.")
+            return False
+        except ValueError:
+            self._set_error("이 난이도에 다시 뽑을 수 있는 활성 미션이 없습니다.")
+            return False
+        try:
+            replace_draw(DailyDraw(self._today, mission, self._mission_type), current_id)
+        except (sqlite3.Error, OSError, ValueError):
+            self._set_error("오늘의 미션을 바꿀 수 없어요. 기록을 다시 확인해 주세요.")
+            return False
+        self._photo_status = ""
+        self.refresh()
+        return True
+
     @Slot(str)
     def verifyCapture(self, path):
+        expected = self._photo_verifier.capturePath()
+        if path and expected and Path(path).resolve() == Path(expected).resolve():
+            self._verify_photo(expected, captured=True)
+
+    @Slot(QUrl)
+    def verifyImage(self, url):
+        if not self.mobile and url.isLocalFile():
+            self._verify_photo(url.toLocalFile(), captured=False)
+
+    def _verify_photo(self, path, *, captured):
         verifier = self._photo_verifier
-        expected = verifier.capturePath()
-        if verifier.busy or not path or not expected or Path(path).resolve() != Path(expected).resolve():
+        if verifier.busy:
             return
         try:
             if self._today == date.today() and not self._daily.get("completed"):
-                draw = load_draw(self._today)
-                if draw is not None:
+                draw = load_draw(self._today, mission_type=self._mission_type)
+                if draw is not None and draw.mission.id == self._daily.get("missionId"):
                     self._photo_status = ""
-                    verifier.propose(draw, expected)
+                    verifier.propose(draw, path, captured=captured)
                     return
+            self._photo_status = "인증할 수 있는 오늘의 미션이 없어요."
         except (sqlite3.Error, OSError, HistoryFormatError):
             self._photo_status = "미션 기록을 읽을 수 없어요."
-        verifier.discardCapture(expected)
+        if captured:
+            verifier.discardCapture(path)
         self.changed.emit()
 
     @Slot(str)
@@ -516,99 +532,16 @@ self._monthly_records = group_records_by_month({record["date"]: record for recor
             return
         if verdict == "completed":
             try:
-                if load_draw(draw.date) != draw:
-                    return
-                mark_completed(draw)
+                if not mark_completed(draw):
+                    self._photo_status = "미션이 변경되어 완료 처리하지 않았어요."
+                else:
+                    self._photo_status = reason or "사진 인증을 완료했어요."
             except (sqlite3.Error, OSError, HistoryFormatError):
                 self._photo_status = "완료 판정은 받았지만 기록을 저장하지 못했어요."
-            else:
-                self._photo_status = reason or "사진 인증을 완료했어요."
             self.refresh()
             return
         self._photo_status = reason or "사진에서 완료를 확인하지 못했어요."
         self.changed.emit()
-
-    def _set_verification_message(self, message):
-        self._verification_message = message
-        self.verification_changed.emit()
-
-    @Slot(result=str)
-    def newCapturePath(self):
-        return str(Path(tempfile.gettempdir()) / f"mission-proof-{uuid4().hex}.jpg")
-
-    @Slot(str)
-    def verifyImage(self, image_path):
-        self._start_image_verification(image_path, False)
-
-    @Slot(str)
-    def verifyCapturedImage(self, image_path):
-        self._start_image_verification(image_path, True)
-
-    def _start_image_verification(self, image_path, delete_image):
-        if self._verifying:
-            return
-        if self._today != date.today():
-            self.refresh()
-            return
-
-        try:
-            draw = load_draw(self._today, mission_type=self._mission_type)
-        except (sqlite3.Error, OSError, HistoryFormatError):
-            self._set_verification_message("오늘의 미션을 확인할 수 없습니다. 다시 시도해 주세요.")
-            return
-        if draw is None or self._daily.get("completed"):
-            self._set_verification_message("완료할 수 있는 오늘의 미션이 없습니다.")
-            return
-
-        local_path = QUrl(image_path).toLocalFile() or image_path
-        self._pending_verification_draw = draw
-        worker = ImageVerificationThread(
-            local_path, draw.mission.content, delete_image
-        )
-        worker.result_ready.connect(self._on_image_verification_result)
-        worker.finished.connect(self._on_image_verification_thread_finished)
-        worker.finished.connect(worker.deleteLater)
-        self._verification_thread = worker
-        self._verifying = True
-        self._set_verification_message("AI가 사진을 확인하고 있습니다...")
-        worker.start()
-
-    @Slot(bool, str, bool)
-    def _on_image_verification_result(self, complete, reason, is_error):
-        draw = self._pending_verification_draw
-        if complete and draw is not None:
-            try:
-                if self._today != draw.date or date.today() != draw.date:
-                    self._set_verification_message("날짜가 바뀌어 완료 처리하지 않았습니다.")
-                else:
-                    current_draw = load_draw(
-                        draw.date, mission_type=draw.mission_type
-                    )
-                    if current_draw is None or current_draw.mission.id != draw.mission.id:
-                        self._set_verification_message("미션이 변경되어 완료 처리하지 않았습니다.")
-                    else:
-                        mark_completed(current_draw)
-                        self._set_verification_message(f"AI 인증 완료: {reason}")
-                        self.refresh()
-            except (sqlite3.Error, OSError, HistoryFormatError):
-                self._set_verification_message("인증 결과를 저장할 수 없습니다. 다시 시도해 주세요.")
-        elif not complete:
-            if is_error:
-                self._set_verification_message(reason)
-            else:
-                self._set_verification_message(f"완료되지 않았습니다: {reason}")
-
-    @Slot()
-    def _on_image_verification_thread_finished(self):
-        self._verifying = False
-        self._pending_verification_draw = None
-        self._verification_thread = None
-        self.verification_changed.emit()
-
-    @Slot()
-    def waitForVerification(self):
-        if self._verification_thread is not None:
-            self._verification_thread.wait()
 
     @Slot(int)
     def changeMonth(self, offset):
@@ -631,14 +564,9 @@ self._monthly_records = group_records_by_month({record["date"]: record for recor
             self.calendar_changed.emit()
 
 
-_ACTIVE_CONTROLLER = None
-
-
 def create_window(controller):
-    global _ACTIVE_CONTROLLER
-    _ACTIVE_CONTROLLER = controller
     engine = QQmlApplicationEngine()
-if controller.parent() is None:
+    if controller.parent() is None:
         controller.setParent(engine)
     engine.setInitialProperties({"controller": controller})
     engine.load(Path(__file__).with_name("Main.qml"))
@@ -649,7 +577,6 @@ def main():
     application = QGuiApplication.instance() or QGuiApplication(sys.argv)
     QQuickStyle.setStyle("Basic")
     controller = MissionController()
-    application.aboutToQuit.connect(controller.waitForVerification)
     engine = create_window(controller)
     if not engine.rootObjects():
         return 1

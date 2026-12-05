@@ -222,12 +222,13 @@ class PhotoVerifier(QObject):
             except OSError:
                 pass
 
-    def propose(self, draw, path):
+    def propose(self, draw, path, *, captured=True):
         if self._busy:
             return
         url = QUrl(self._endpoint)
         if not self.configured or not endpoint_is_allowed(url):
-            self.discardCapture(path)
+            if captured:
+                self.discardCapture(path)
             self.finished.emit(draw, "error", "사진 인증 서비스 연결을 확인해 주세요.")
             return
 
@@ -250,7 +251,8 @@ class PhotoVerifier(QObject):
                 data = b""
                 LOGGER.warning("Unable to prepare the captured mission photo", exc_info=True)
             finally:
-                self.discardCapture(path)
+                if captured:
+                    self.discardCapture(path)
                 self._prepared.emit((draw, url, access_token), data)
 
         QThreadPool.globalInstance().start(prepare)

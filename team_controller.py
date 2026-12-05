@@ -5,7 +5,7 @@ from PySide6.QtCore import QObject, Property, QLockFile, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 from draw_storage import APP_DIRECTORY
-from missions import MISSIONS
+from mission_catalog import active_missions
 from monthly_history import group_records_by_month
 from team_missions import TeamMissionStore
 
@@ -28,7 +28,7 @@ class TeamController(QObject):
         if not lock.tryLock(100):
             raise OSError("Team storage is busy.")
         try:
-            yield TeamMissionStore(self._path, (mission.content for mission in MISSIONS))
+            yield TeamMissionStore(self._path, (mission.content for mission in active_missions(mission_type="team")))
         finally:
             lock.unlock()
 

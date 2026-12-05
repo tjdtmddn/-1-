@@ -38,6 +38,16 @@ Dialog {
         tokenInput.clear()
     }
 
+    Loader {
+        id: proofFile
+        source: proof.controller.mobile ? "" : "PhotoFileDialog.qml"
+    }
+
+    Connections {
+        target: proofFile.item
+        function onAccepted() { proof.controller.verifyImage(proofFile.item.selectedFile) }
+    }
+
     background: Rectangle { color: proof.cardColor; radius: 12; border.color: proof.borderColor }
 
     Connections {
@@ -73,7 +83,9 @@ Dialog {
         Label {
             Layout.fillWidth: true
             text: proof.verifier.available
-                ? "촬영하면 사진이 온라인 AI로 전송되어 미션 완료 여부를 확인해요."
+                ? (proof.controller.mobile
+                    ? "촬영한 사진을 온라인 AI로 전송해 미션 완료 여부를 확인해요."
+                    : "촬영하거나 선택한 사진을 온라인 AI로 전송해 미션 완료 여부를 확인해요.")
                 : "이 앱에는 AI 사진 인증 서비스가 아직 연결되지 않았어요."
             wrapMode: Text.Wrap
             color: proof.ink
@@ -153,6 +165,17 @@ Dialog {
                 visible: !proof.showingCamera && !proof.requestingCamera && !proof.verifier.busy
                     && proof.verifier.configured && !proof.controller.daily.completed
                 onClicked: proof.openCamera()
+            }
+            Button {
+                objectName: "selectProofImage"
+                text: "이미지 선택"
+                visible: !proof.controller.mobile && proof.verifier.configured && !proof.controller.daily.completed
+                enabled: !!proofFile.item && !proof.capturing && !proof.verifier.busy
+                onClicked: {
+                    proof.showingCamera = false
+                    proof.status = ""
+                    proofFile.item.open()
+                }
             }
             Button { text: "닫기"; enabled: !proof.capturing; onClicked: proof.close() }
         }

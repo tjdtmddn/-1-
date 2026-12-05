@@ -152,8 +152,10 @@ def list_records(db_path: Path = DEFAULT_DB_PATH) -> list[MissionRecord]:
         ]
 
 
-def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> None:
+def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> bool:
     with _open_history(db_path) as store:
         record = store.records.get(draw.date.isoformat(), {}).get(draw.mission_type)
-        if record is not None and _draw_from_record(draw.date, record).mission.id == draw.mission.id:
-            store.complete(draw.date, draw.mission_type)
+        if record is None or _draw_from_record(draw.date, record) != draw:
+            return False
+        store.complete(draw.date, draw.mission_type)
+        return True
