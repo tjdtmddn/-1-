@@ -22,8 +22,13 @@ jobs:
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           "$manager" --sdk_root="$sdk" --install "emulator" "platform-tools" "$image"
-          echo no | "$avdmanager" create avd --force --name daily_mission_test --package "$image"
-          "$sdk/emulator/emulator" -avd daily_mission_test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          export PATH="$sdk/platform-tools:$PATH"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/android-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$avdmanager" create avd --force --name daily_mission_test --package "$image" --path "$ANDROID_AVD_HOME/daily_mission_test.avd"
+          "$sdk/emulator/emulator" -list-avds | grep -x daily_mission_test
+          "$sdk/emulator/emulator" -avd daily_mission_test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 240 adb wait-for-device
           for attempt in $(seq 1 90); do
             if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
