@@ -1,0 +1,49 @@
+name: Diagnose published Android startup
+on:
+  push:
+    branches: [codex/android-startup-diagnostic]
+permissions:
+  contents: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [30, 35]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install and start Android emulator
+        run: |
+          sdk="${ANDROID_HOME:?}"
+          manager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          avdmanager="$(dirname "$manager")/avdmanager"
+          image="system-images;android-${{ matrix.sdk }};google_apis;x86_64"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$manager" --sdk_root="$sdk" --install "emulator" "platform-tools" "$image"
+          echo no | "$avdmanager" create avd --force --name daily_mission_test --package "$image"
+          "$sdk/emulator/emulator" -avd daily_mission_test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 240 adb wait-for-device
+          for attempt in $(seq 1 90); do
+            if [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | tr -d '\r' | grep -x 1
+          adb shell getprop ro.product.cpu.abilist
+      - name: Verify and launch published APK
+        run: |
+          apk="$RUNNER_TEMP/daily-mission-android.apk"
+          curl --fail --location --retry 3 https://github.com/tjdtmddn/-1-/releases/download/v0.1.14/daily-mission-android.apk -o "$apk"
+          echo "209e2727c4a07cdf0acfd1b1629d3ea2aef8a12ad98f81ca3a6d7b10fe9da0bb $apk" | sha256sum -c
+          adb install --abi arm64-v8a "$apk"
+          adb logcat -c
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p org.dailymission.dailymission
+          sleep 20
+          adb logcat -d -v brief > "$RUNNER_TEMP/startup.log"
+          grep -E 'PythonActivity|org.dailymission|Traceback|ModuleNotFound|ImportError|FATAL EXCEPTION|Fatal signal|QQml|NoClassDefFound|UnsatisfiedLink' "$RUNNER_TEMP/startup.log" | tail -n 100 || true
+          adb shell dumpsys activity activities | grep 'mResumedActivity' || true
+          adb shell pidof org.dailymission.dailymission
+      - name: Print emulator errors
+        if: failure()
+        run: tail -80 "$RUNNER_TEMP/emulator.log" || true
