@@ -2,6 +2,11 @@ from dataclasses import dataclass
 
 
 DIFFICULTIES = ("쉬움", "보통", "어려움")
+MISSION_TYPES = ("personal", "team")
+MISSION_TYPE_LABELS = {
+    "personal": "개인 미션",
+    "team": "팀 미션",
+}
 
 
 @dataclass(frozen=True)
@@ -64,4 +69,57 @@ MISSIONS = (
     Mission("basic-48", "가장 따뜻한 물건을 찾아 포옹하기", HARD),
     Mission("basic-49", "친구에게 뜻밖의 칭찬 보내기", HARD),
     Mission("basic-50", "스스로 이상한 사물극 시도하기", HARD),
+)
+
+TEAM_MISSIONS = (
+    Mission("team-01", "팀원 모두 서로 인사하고 이름 불러주기", EASY),
+    Mission("team-02", "팀원 전원이 오늘 기분을 한 단어로 나누기", EASY),
+    Mission("team-03", "서로에게 고마운 점 한 가지씩 말하기", EASY),
+    Mission("team-04", "팀 구호를 만들고 다 함께 외치기", EASY),
+    Mission("team-05", "팀원 모두 같은 포즈로 단체 사진 찍기", EASY),
+    Mission("team-06", "팀원들의 공통점 세 가지 찾기", EASY),
+    Mission("team-07", "각자 좋아하는 노래 한 곡 소개하기", EASY),
+    Mission("team-08", "다 함께 3분 스트레칭하기", EASY),
+    Mission("team-09", "팀원 모두 엄지 척 포즈로 사진 찍기", EASY),
+    Mission("team-10", "서로에게 응원 한마디씩 건네기", EASY),
+    Mission("team-11", "주변을 함께 5분 동안 정리하기", EASY),
+    Mission("team-12", "팀의 공통 색을 정하고 주변에서 찾아보기", EASY),
+    Mission("team-13", "팀원 모두 한 번씩 칭찬 릴레이 하기", EASY),
+    Mission("team-14", "팀 이름을 정해 종이에 적기", EASY),
+    Mission("team-15", "각자 자신이 잘하는 것 한 가지 소개하기", EASY),
+    Mission("team-16", "팀원 모두 같은 박수 리듬 열 번 맞추기", NORMAL),
+    Mission("team-17", "한 단어씩 이어 팀 슬로건 만들기", NORMAL),
+    Mission("team-18", "각자 오늘 감사했던 일 한 가지 나누기", NORMAL),
+    Mission("team-19", "주변 물건 세 가지로 팀 상징 만들기", NORMAL),
+    Mission("team-20", "팀원들의 공통점 다섯 가지 적기", NORMAL),
+    Mission("team-21", "돌아가며 오늘 가장 즐거웠던 순간 나누기", NORMAL),
+    Mission("team-22", "팀 이름과 구호를 한 장에 함께 디자인하기", NORMAL),
+    Mission("team-23", "한 사람씩 한 문장씩 이어 짧은 이야기 만들기", NORMAL),
+    Mission("team-24", "가고 싶은 여행지와 이유를 함께 정하기", NORMAL),
+    Mission("team-25", "서로에게 전할 칭찬 메모를 한 장씩 쓰기", NORMAL),
+    Mission("team-26", "팀원 아이디어를 모아 해결 방법 세 가지 찾기", NORMAL),
+    Mission("team-27", "우리 팀을 소개하는 문장 세 개 만들기", NORMAL),
+    Mission("team-28", "종이접기 하나를 함께 완성하기", NORMAL),
+    Mission("team-29", "팀원 모두가 참여해 네 칸 만화 그리기", NORMAL),
+    Mission("team-30", "팀원들의 관심사를 모아 추천 목록 만들기", NORMAL),
+    Mission("team-31", "서로 풀어볼 팀 퀴즈 다섯 문제 만들기", NORMAL),
+    Mission("team-32", "팀이 원하는 하루 일정을 함께 짜보기", NORMAL),
+    Mission("team-33", "팀원 모두 손글씨로 한 문장 완성하기", NORMAL),
+    Mission("team-34", "한 사람씩 아이디어를 보태 공동 그림 그리기", NORMAL),
+    Mission("team-35", "팀의 장점과 잘하는 점을 다섯 가지 적기", NORMAL),
+    Mission("team-36", "팀 규칙 세 가지를 정해 보기 좋게 적기", HARD),
+    Mission("team-37", "팀원 모두가 한 번씩 말하는 2분 이야기 만들기", HARD),
+    Mission("team-38", "팀의 하루를 여섯 단어로 요약해 문장 만들기", HARD),
+    Mission("team-39", "팀 응원 문구를 정해 작은 포스터 만들기", HARD),
+    Mission("team-40", "팀원별 아이디어로 10분 미니 프로젝트 완성하기", HARD),
+    Mission("team-41", "서로의 아이디어에 좋은 점을 더해 발전시키기", HARD),
+    Mission("team-42", "팀원 모두 참여해 협동 그림 한 장 완성하기", HARD),
+    Mission("team-43", "팀을 주제로 짧은 시 만들기", HARD),
+    Mission("team-44", "주변 사물 다섯 개로 팀 이야기 만들기", HARD),
+    Mission("team-45", "팀원이 차례로 한 부분씩 맡아 공동 작품 만들기", HARD),
+    Mission("team-46", "팀이 함께 해결할 작은 목표와 실천 순서 정하기", HARD),
+    Mission("team-47", "팀원 모두가 참여하는 1분 발표 준비하기", HARD),
+    Mission("team-48", "팀만의 상징과 그 의미를 함께 정리하기", HARD),
+    Mission("team-49", "팀이 함께한 좋은 순간 세 가지를 기록하기", HARD),
+    Mission("team-50", "팀원 모두 역할을 나눠 짧은 결과물 만들기", HARD),
 )

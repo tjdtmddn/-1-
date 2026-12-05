@@ -27,12 +27,12 @@ Rectangle {
     GridLayout {
         anchors.fill: parent
         anchors.margins: 4
-        columns: navigation.rail ? 1 : 3
+        columns: navigation.rail ? 1 : 4
         rowSpacing: 4
         columnSpacing: 0
 
         Repeater {
-            model: ["오늘의 미션", "미션 목록", "기록"]
+            model: ["오늘의 미션", "미션 목록", "기록", "팀"]
             delegate: Button {
                 id: entry
                 required property string modelData
@@ -95,7 +95,7 @@ Rectangle {
                                         ctx.moveTo(9, y)
                                         ctx.lineTo(20, y)
                                     }
-                                } else {
+                                } else if (entry.index === 2) {
                                     ctx.rect(4, 6, 16, 14)
                                     ctx.moveTo(4, 10)
                                     ctx.lineTo(20, 10)
@@ -103,6 +103,16 @@ Rectangle {
                                     ctx.lineTo(8, 8)
                                     ctx.moveTo(16, 4)
                                     ctx.lineTo(16, 8)
+                                } else {
+                                    ctx.moveTo(13, 8)
+                                    ctx.arc(9, 8, 4, 0, 2 * Math.PI)
+                                    ctx.moveTo(16, 5)
+                                    ctx.arc(16, 8, 3, -Math.PI / 2, Math.PI / 2)
+                                    ctx.moveTo(3, 20)
+                                    ctx.quadraticCurveTo(3, 14, 9, 14)
+                                    ctx.quadraticCurveTo(15, 14, 15, 20)
+                                    ctx.moveTo(16, 14)
+                                    ctx.quadraticCurveTo(21, 14, 21, 20)
                                 }
                                 ctx.stroke()
                             }

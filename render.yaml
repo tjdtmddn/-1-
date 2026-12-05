@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: daily-mission-verify
+    runtime: python
+    plan: free
+    buildCommand: python -m pip install -r requirements-server.txt
+    startCommand: python verification_server.py
+    healthCheckPath: /health
+    envVars:
+      - key: DAILY_MISSION_VERIFY_HOST
+        value: "0.0.0.0"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DAILY_MISSION_VERIFY_TOKEN
+        sync: false
+      - key: DAILY_MISSION_SYNC_DATABASE_URL
+        sync: false
+      - key: DAILY_MISSION_SYNC_PROFILES
+        sync: false
