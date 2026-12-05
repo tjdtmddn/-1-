@@ -13,8 +13,11 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from urllib.request import Request, urlopen
 
-from sync_protocol import MAX_SYNC_BYTES, SYNC_PATH, code_fingerprint, parse_snapshot, parse_title_state, valid_code
+from sync_protocol import (
+    MAX_SYNC_BYTES, SYNC_PATH, TEAM_PATH, code_fingerprint, parse_catalog, parse_snapshot, parse_title_state, valid_code,
+)
 from sync_storage import SyncStorage
+from team_sync_store import SharedTeamStore, TeamActionError
 
 
 MAX_BODY = 3 * 1024 * 1024
@@ -126,8 +129,8 @@ class VerificationHandler(BaseHTTPRequestHandler):
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 
     def do_POST(self):
-        if self.path == SYNC_PATH:
-            self.sync_history()
+        if self.path in (SYNC_PATH, TEAM_PATH):
+            self.sync_history(team_request=self.path == TEAM_PATH)
             return
         if self.path != "/verify" or getattr(self.server, "sync_preview", False):
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -164,7 +167,7 @@ class VerificationHandler(BaseHTTPRequestHandler):
         finally:
             SLOTS.release()
 
-    def sync_history(self):
+    def sync_history(self, *, team_request=False):
         storage = getattr(self.server, "sync_storage", None)
         if storage is None or (self.server.sync_preview and self.client_address[0] != "127.0.0.1"):
             self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Sync is unavailable."})
@@ -181,12 +184,18 @@ class VerificationHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_SYNC_BYTES:
+            if not 0 < length <= (4096 if team_request else MAX_SYNC_BYTES):
                 raise ValueError("Invalid sync request length.")
             payload = json.loads(self.rfile.read(length))
-            records, bases = parse_snapshot(payload, allow_base=True)
-            titles, title_bases = parse_title_state(payload, allow_base=True)
-            result = storage.exchange(profile, records, bases, titles, title_bases)
+            if team_request:
+                result = self.server.shared_teams.perform(profile, payload)
+            else:
+                records, bases = parse_snapshot(payload, allow_base=True)
+                titles, title_bases = parse_title_state(payload, allow_base=True)
+                catalog, catalog_bases = parse_catalog(payload, allow_base=True)
+                result = storage.exchange(profile, records, bases, titles, title_bases, catalog, catalog_bases)
+        except TeamActionError as error:
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         except (ValueError, RecursionError):
             self.reply(HTTPStatus.BAD_REQUEST, {"error": "Invalid sync history or size."})
         except (OSError, sqlite3.Error):
@@ -238,6 +247,7 @@ def main():
         server.access_token = access_token
         server.public_quota = PublicVerificationQuota(public_limit)
         server.sync_storage = storage
+        server.shared_teams = SharedTeamStore(storage) if storage else None
         server.sync_profiles = profiles
         if preview:
             print(f"Local history sync listening on http://{host}:{port}{SYNC_PATH}")

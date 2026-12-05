@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from sync_protocol import MAX_RECORDS, TITLE_FIELDS, SyncRecord, title_fingerprint
+from missions import MISSIONS, TEAM_MISSIONS
+from sync_protocol import MAX_MISSIONS, MAX_RECORDS, TITLE_FIELDS, SyncRecord, title_fingerprint
 
 
 class SyncStorage:
@@ -32,6 +33,13 @@ class SyncStorage:
                     snapshot TEXT NOT NULL
                 )
             """)
+            connection("""
+                CREATE TABLE IF NOT EXISTS sync_mission_catalog (
+                    profile TEXT PRIMARY KEY,
+                    entries TEXT NOT NULL,
+                    removed TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def _transaction(self, profile=None):
@@ -54,7 +62,7 @@ class SyncStorage:
             connection.execute("BEGIN IMMEDIATE")
             yield connection.execute
 
-    def exchange(self, profile, records, bases, titles=None, title_bases=None):
+    def exchange(self, profile, records, bases, titles=None, title_bases=None, catalog=None, catalog_bases=None):
         with self._transaction(profile) as execute:
             stored = {
                 (day, kind): SyncRecord(day, kind, mission_id, mission, difficulty, bool(completed))
@@ -87,7 +95,52 @@ class SyncStorage:
             result = {"records": [record.as_payload() for record in stored.values()]}
             if titles is not None:
                 result["titleState"] = self._exchange_titles(execute, profile, titles, title_bases or {})
+            if catalog is not None:
+                result["catalog"] = {"entries": list(self._exchange_catalog(
+                    execute, profile, catalog, catalog_bases or {}
+                ).values())}
             return result
+
+    @staticmethod
+    def _exchange_catalog(execute, profile, catalog, bases):
+        row = execute("SELECT entries, removed FROM sync_mission_catalog WHERE profile = ?", (profile,)).fetchone()
+        original = json.loads(row[0]) if row else {}
+        removed = (set(json.loads(row[1])) if row else
+                   {mission.id for mission in (*MISSIONS, *TEAM_MISSIONS)} - catalog.keys())
+        original_removed = set(removed)
+        merged = dict(original)
+        for mission_id in bases.keys() - catalog.keys():
+            previous = merged.get(mission_id)
+            if previous is not None and bases[mission_id] == title_fingerprint(previous):
+                merged.pop(mission_id)
+                removed.add(mission_id)
+
+        def content_key(entry):
+            return " ".join(entry["content"].split()).casefold()
+
+        owners = {content_key(entry): mission_id for mission_id, entry in merged.items()}
+        for mission_id, candidate in catalog.items():
+            previous = merged.get(mission_id)
+            if candidate == previous or mission_id in removed:
+                continue
+            if previous is not None and bases.get(mission_id) != title_fingerprint(previous):
+                continue
+            candidate_name = content_key(candidate)
+            if owners.get(candidate_name, mission_id) != mission_id:
+                continue
+            if previous is not None:
+                owners.pop(content_key(previous))
+            owners[candidate_name] = mission_id
+            merged[mission_id] = candidate
+        if len(merged) > MAX_MISSIONS:
+            raise ValueError("Mission catalog limit reached.")
+        if row is None or merged != original or removed != original_removed:
+            execute(
+                "INSERT INTO sync_mission_catalog (profile, entries, removed) VALUES (?, ?, ?) "
+                "ON CONFLICT (profile) DO UPDATE SET entries = excluded.entries, removed = excluded.removed",
+                (profile, json.dumps(merged, ensure_ascii=False), json.dumps(sorted(removed))),
+            )
+        return merged
 
     @staticmethod
     def _exchange_titles(execute, profile, titles, bases):

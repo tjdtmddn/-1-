@@ -10,11 +10,14 @@ from missions import DIFFICULTIES, MISSION_TYPES
 
 
 SYNC_PATH = "/sync/v1"
+TEAM_PATH = "/sync/v1/team"
 MAX_SYNC_BYTES = 12 * 1024 * 1024
+MAX_TEAM_RESPONSE = 256 * 1024
 MAX_RECORDS = 5_000
 CODE = re.compile(r"[A-Za-z0-9_-]{32,86}")
 FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 MAX_TITLES = 500
+MAX_MISSIONS = 1_000
 TITLE_FIELDS = ("definitions", "selected")
 TITLE_METRICS = {"total", "streak", "hard", "monthly"}
 
@@ -54,6 +57,38 @@ def encode(payload):
 
 def title_fingerprint(value):
     return sha256(encode(value)).hexdigest()
+
+
+def parse_catalog(payload, *, allow_base=False):
+    catalog = payload.get("catalog")
+    if catalog is None:
+        return None, {}
+    if not isinstance(catalog, dict):
+        raise ValueError("Invalid mission catalog.")
+    entries, bases = catalog.get("entries"), catalog.get("base", {})
+    if (not isinstance(entries, list) or len(entries) > MAX_MISSIONS
+            or not isinstance(bases, dict) or len(bases) > MAX_MISSIONS or (bases and not allow_base)
+            or any(not isinstance(key, str) or not 1 <= len(key) <= 160 or not isinstance(value, str)
+                   or not FINGERPRINT.fullmatch(value) for key, value in bases.items())):
+        raise ValueError("Invalid mission catalog.")
+    normalized, names = {}, set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid catalog entry.")
+        mission_id, content = entry.get("id"), entry.get("content")
+        difficulty, kind, active = entry.get("difficulty"), entry.get("missionType"), entry.get("active")
+        if (not isinstance(mission_id, str) or not 1 <= len(mission_id) <= 160 or mission_id in normalized
+                or not isinstance(content, str) or not 1 <= len(content) <= 120 or not content.strip()
+                or "\0" in content or "\0" in mission_id
+                or difficulty not in DIFFICULTIES or kind not in MISSION_TYPES or not isinstance(active, bool)):
+            raise ValueError("Invalid catalog entry.")
+        name = " ".join(content.split()).casefold()
+        if name in names:
+            raise ValueError("Duplicate mission content.")
+        names.add(name)
+        normalized[mission_id] = {"id": mission_id, "content": content, "difficulty": difficulty,
+                                  "active": active, "missionType": kind}
+    return normalized, bases
 
 
 def parse_title_state(payload, *, allow_base=False):
