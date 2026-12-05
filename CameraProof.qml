@@ -26,7 +26,10 @@ ColumnLayout {
                 cameraPanel.takingPhoto = false
                 cameraPanel.photoSaved(fileName)
             }
-            onErrorOccurred: cameraPanel.cameraError("사진을 저장할 수 없어요. 다시 시도해 주세요.")
+            onErrorOccurred: {
+                cameraPanel.takingPhoto = false
+                cameraPanel.cameraError("사진을 저장할 수 없어요. 다시 시도해 주세요.")
+            }
         }
         videoOutput: preview
     }

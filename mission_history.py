@@ -135,9 +135,31 @@ class MissionStore:
                 self.records = original
                 raise
 
+    def apply_sync(self, updates, conflicts):
+        if not updates:
+            return
+        if conflicts:
+            path = self.path.with_suffix(".sync-conflicts.json")
+            try:
+                with path.open("r", encoding="utf-8") as file:
+                    backup = json.load(file)
+            except FileNotFoundError:
+                backup = []
+            if not isinstance(backup, list):
+                raise HistoryFormatError("동기화 충돌 백업을 읽을 수 없습니다.")
+            backup.extend(record for record in conflicts if record not in backup)
+            self._write(path, backup)
+        for (day, mission_type), record in updates.items():
+            self.records.setdefault(day, {})[mission_type] = record
+        self._save()
+
     def _save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
+        self._write(self.path, self.records)
+
+    @staticmethod
+    def _write(path, records):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(path.suffix + ".tmp")
         with temporary_path.open("w", encoding="utf-8") as file:
-            json.dump(self.records, file, ensure_ascii=False, indent=2)
-        temporary_path.replace(self.path)
+            json.dump(records, file, ensure_ascii=False, indent=2)
+        temporary_path.replace(path)

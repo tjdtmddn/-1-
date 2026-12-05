@@ -2,6 +2,8 @@ __pycache__/
 /daily_missions.sqlite3
 /daily_missions.sqlite3-journal
 /mission_data.json.tmp
+/mission_data.sync-conflicts.json
+/mission_data.sync-conflicts.json.tmp
 /team_mission_data.json
 /team_mission_data.json.tmp
 /team_mission_data.json.lock

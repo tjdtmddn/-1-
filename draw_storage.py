@@ -8,6 +8,7 @@ from pathlib import Path
 
 from mission_history import HistoryFormatError, MissionStore
 from missions import MISSION_TYPES, MISSIONS, Mission
+from sync_protocol import SyncRecord
 
 
 def _application_directory() -> Path:
@@ -73,7 +74,7 @@ def _legacy_records(connection: sqlite3.Connection) -> dict:
 
 
 @contextmanager
-def _open_history(db_path: Path) -> Iterator[MissionStore]:
+def _open_history(db_path: Path) -> Iterator[tuple[MissionStore, sqlite3.Connection]]:
     db_path = Path(db_path)
     history_path = (db_path.with_name(DEFAULT_HISTORY_NAME) if db_path.name == DEFAULT_DB_PATH.name
                     else db_path.with_suffix(".json"))
@@ -86,7 +87,7 @@ def _open_history(db_path: Path) -> Iterator[MissionStore]:
         if not migrated:
             store.merge_legacy(_legacy_records(connection))
             connection.execute("INSERT INTO history_migration (source) VALUES ('sqlite')")
-        yield store
+        yield store, connection
 
 
 _BASIC_BY_CONTENT = {mission.content: mission for mission in MISSIONS}
@@ -107,13 +108,13 @@ def load_draw(
     db_path: Path = DEFAULT_DB_PATH,
     mission_type: str = "personal",
 ) -> DailyDraw | None:
-    with _open_history(db_path) as store:
+    with _open_history(db_path) as (store, _):
         record = store.records.get(day.isoformat(), {}).get(mission_type)
         return _draw_from_record(day, record) if record is not None else None
 
 
 def save_draw(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> DailyDraw:
-    with _open_history(db_path) as store:
+    with _open_history(db_path) as (store, _):
         record = store.get_daily_mission(draw.date, {
             "mission": draw.mission.content,
             "completed": False,
@@ -129,7 +130,7 @@ def replace_draw(
     expected_mission_id: str,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> None:
-    with _open_history(db_path) as store:
+    with _open_history(db_path) as (store, _):
         day_key = draw.date.isoformat()
         current = store.records.get(day_key, {}).get(draw.mission_type)
         if current is None or _draw_from_record(draw.date, current).mission.id != expected_mission_id:
@@ -144,7 +145,7 @@ def replace_draw(
 
 
 def list_records(db_path: Path = DEFAULT_DB_PATH) -> list[MissionRecord]:
-    with _open_history(db_path) as store:
+    with _open_history(db_path) as (store, _):
         return [
             MissionRecord(_draw_from_record(date.fromisoformat(day), record), record["completed"])
             for day, daily_records in sorted(store.records.items(), reverse=True)
@@ -152,8 +153,76 @@ def list_records(db_path: Path = DEFAULT_DB_PATH) -> list[MissionRecord]:
         ]
 
 
-def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> None:
-    with _open_history(db_path) as store:
+def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> bool:
+    with _open_history(db_path) as (store, _):
         record = store.records.get(draw.date.isoformat(), {}).get(draw.mission_type)
-        if record is not None and _draw_from_record(draw.date, record).mission.id == draw.mission.id:
-            store.complete(draw.date, draw.mission_type)
+        if record is None or _draw_from_record(draw.date, record) != draw:
+            return False
+        store.complete(draw.date, draw.mission_type)
+        return True
+
+
+def _sync_record(day, record):
+    draw = _draw_from_record(date.fromisoformat(day), record)
+    return SyncRecord(day, draw.mission_type, draw.mission.id, draw.mission.content,
+                      draw.mission.difficulty, record["completed"])
+
+
+def _ensure_sync_anchors(connection):
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS sync_anchors (
+            profile TEXT NOT NULL,
+            day TEXT NOT NULL,
+            mission_type TEXT NOT NULL,
+            identity TEXT NOT NULL,
+            PRIMARY KEY (profile, day, mission_type)
+        )
+    """)
+
+
+def prepare_history_sync(profile, db_path=DEFAULT_DB_PATH):
+    with _open_history(db_path) as (store, connection):
+        _ensure_sync_anchors(connection)
+        anchors = {(day, kind): identity for day, kind, identity in connection.execute(
+            "SELECT day, mission_type, identity FROM sync_anchors WHERE profile = ?", (profile,)
+        )}
+        rows = {
+            (day, kind): _sync_record(day, record)
+            for day, daily in store.records.items() for kind, record in daily.items()
+        }
+    payload = []
+    for key, row in rows.items():
+        entry = row.as_payload()
+        if key in anchors and row.identity != anchors[key]:
+            entry["base"] = anchors[key]
+        payload.append(entry)
+    return rows, {"records": payload}
+
+
+def apply_history_sync(profile, sent, remote_rows, db_path=DEFAULT_DB_PATH):
+    updates, conflicts, anchors = {}, [], []
+    pending = False
+    with _open_history(db_path) as (store, connection):
+        _ensure_sync_anchors(connection)
+        for key, remote in remote_rows.items():
+            day, kind = key
+            raw = store.records.get(day, {}).get(kind)
+            current = _sync_record(day, raw) if raw is not None else None
+            original = sent.get(key)
+            if current != original and current != remote:
+                # Preserve local changes made while this request was in flight.
+                pending = True
+                if original is not None and original.identity == remote.identity and not remote.completed:
+                    anchors.append((profile, *key, remote.identity))
+                continue
+            anchors.append((profile, *key, remote.identity))
+            if current == remote:
+                continue
+            if current is not None and current.identity != remote.identity:
+                conflicts.append({"date": day, "record": raw})
+            entry = remote.as_payload()
+            entry.pop("date")
+            updates[key] = entry
+        store.apply_sync(updates, conflicts)
+        connection.executemany("INSERT OR REPLACE INTO sync_anchors VALUES (?, ?, ?, ?)", anchors)
+    return bool(updates), pending, bool(conflicts)
