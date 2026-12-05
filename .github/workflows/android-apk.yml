@@ -49,6 +49,29 @@ jobs:
             wheel="$package-6.12.0-6.12.0-cp310-abi3-android_aarch64.whl"
             curl --fail --location --retry 3 "$base/$package/$wheel" --output "$wheels/$wheel"
           done
+      - name: Use the Google-hosted Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/daily-mission-maven-central.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def useCentralMirror = { repositories ->
+              repositories.withType(MavenArtifactRepository).all { repository ->
+                  if (repository.url?.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+                      repository.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                  }
+              }
+          }
+
+          gradle.settingsEvaluated { settings ->
+              useCentralMirror(settings.pluginManagement.repositories)
+              useCentralMirror(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              useCentralMirror(project.buildscript.repositories)
+              useCentralMirror(project.repositories)
+          }
+          GRADLE
       - name: Build unsigned release APK
         run: |
           wheels="$RUNNER_TEMP/qt-android-wheels"
