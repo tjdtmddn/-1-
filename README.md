@@ -42,12 +42,18 @@ PIN은 공백 없이 숫자 4~8자리여야 합니다. 유효하지 않은 값�
 
 ### 온라인 AI 사진 인증
 
-1. 서버에서 `OPENAI_API_KEY`와 `DAILY_MISSION_VERIFY_TOKEN`을 설정한 뒤 `python verification_server.py`를 실행합니다. OpenAI 키는 서버에 보관합니다.
-2. 데스크톱 테스트에서는 앱을 시작하기 전에 `DAILY_MISSION_VERIFY_URL=http://127.0.0.1:8765/verify`와 접속 코드를 `DAILY_MISSION_VERIFY_TOKEN`으로 설정합니다. 안드로이드 배포에서는 서버를 HTTPS로 제공하고, 빌드 환경의 `DAILY_MISSION_VERIFY_URL`에 공개 HTTPS 주소를 설정합니다. APK에는 주소만 포함됩니다.
-3. Windows에서는 **오늘의 미션 → 사진으로 인증**에서 PC 카메라로 촬영하거나 **이미지 선택**을 누릅니다. 안드로이드는 **카메라로 인증**에서 촬영합니다. 비공개 서버에서 접속 코드가 필요하면 입력 화면이 표시됩니다.
-4. **촬영하고 인증**을 누르거나 이미지 파일을 선택하면 사진이 온라인 AI로 자동 전송됩니다. 판정이 명확한 **완료**일 때만 해당 미션이 완료 처리됩니다.
+**설정 → AI 사진 인증 QR 등록**에서 팀 관리자가 발급한 QR을 촬영합니다. Windows에서는 QR 이미지 파일도 선택할 수 있습니다. QR 사진은 기기에서 읽고, 서버에는 등록 코드만 보냅니다. 기기당 한 번 등록하면 이후에는 **오늘의 미션 → 사진으로 인증**에서 촬영할 때마다 앱이 토큰을 자동으로 보냅니다. 안드로이드는 사진 촬영으로 미션을 인증하고, Windows는 파일 선택도 지원합니다. 온라인 AI가 명확한 **완료**를 판정했을 때 해당 미션을 완료 처리합니다.
 
-서버의 `DAILY_MISSION_VERIFY_PUBLIC_LIMIT`를 양의 정수로 설정하면 코드 없는 요청에도 온라인 AI 판정을 제공합니다. 기본값은 `0`입니다. 한도는 모든 코드 없는 요청이 공유하며, 서버 실행 중 최근 24시간의 판정 호출을 셉니다. 서버가 재시작되면 집계는 초기화됩니다. OpenAI API 키와 팀 접속 코드는 서버에 보관합니다. 사진은 인증 시 OpenAI로 전송되며 AI 판정은 사진에 보이는 정보만을 근거로 하므로 실제 수행을 완벽하게 증명하지 못할 수 있습니다.
+관리자는 아래 명령으로 등록할 기기마다 PNG를 하나씩 발급합니다. PNG는 해당 기기의 사용자에게 개별 전달합니다.
+
+```powershell
+python -m pip install "qrcode[pil]"
+python create_photo_qr.py "$env:USERPROFILE\Downloads\daily-mission-device-1.png"
+```
+
+Render의 `DAILY_MISSION_PHOTO_INVITES`에 발급 명령이 출력한 지문값을 공백이나 줄바꿈으로 구분해 저장합니다. 서버는 `DAILY_MISSION_SYNC_DATABASE_URL`의 PostgreSQL에 지문과 등록 상태를 저장합니다. 로컬 서버에서는 `DAILY_MISSION_PHOTO_REGISTRATION_DB`로 SQLite 파일을 지정할 수 있습니다. QR을 사용한 기기에서 연결 오류가 나면 같은 QR로 다시 시도할 수 있습니다. 다른 기기에 이미 등록한 QR은 새 기기에서 사용할 수 없습니다. 해당 지문을 Render 환경 변수에서 제거하고 재배포하면 연결된 기기의 토큰도 폐기됩니다.
+
+Render에 `OPENAI_API_KEY`와 기존 서버의 `DAILY_MISSION_VERIFY_TOKEN`을 그대로 설정합니다. 서버의 `DAILY_MISSION_VERIFY_PUBLIC_LIMIT` 기본값 `0`으로 QR 등록 기기와 기존 인증 토큰을 사용하는 요청을 허용합니다. 로컬 테스트에서는 앱 실행 전에 `DAILY_MISSION_VERIFY_URL=http://127.0.0.1:8765/verify`를 설정할 수 있습니다. 안드로이드는 공개 HTTPS 주소를 사용합니다.
 
 ### 안드로이드 앱 내 업데이트
 
@@ -68,6 +74,10 @@ PC와 휴대폰에서 **설정 → 미션과 칭호 동기화**를 열고 같은
 동기화 연결 후 **팀** 탭에서 표시 이름을 입력하고 팀을 만들거나 공용 초대 코드로 가입합니다. 팀원마다 자신의 연결 코드를 사용하고, 한 팀원의 PC와 휴대폰은 그 팀원이 가진 같은 연결 코드를 사용합니다. 공용 팀은 한국 날짜를 기준으로 팀장의 활성 팀 미션 목록에서 하루 한 번 추첨합니다. 각 팀원이 완료를 기록하면 다른 팀원도 상태를 볼 수 있습니다. 이전에 기기에서 만든 팀과 기록은 동기화 연결을 해제했을 때 볼 수 있습니다. 여러 기기에서 함께 사용할 팀은 공용 팀을 만들어 새 초대 코드를 공유합니다.
 
 공용 서버에는 지속 저장소의 PostgreSQL 연결 주소를 `DAILY_MISSION_SYNC_DATABASE_URL`로 지정합니다. `DAILY_MISSION_SYNC_PROFILES`는 `{"<프로필 ID>":"<연결 코드>"}` 형식의 비공개 환경 변수입니다. 연결 코드는 `python -c "import secrets; print(secrets.token_urlsafe(24))"`로 만들 수 있습니다. 같은 사용자의 기기에서만 코드를 공유하고, 코드를 바꿀 때는 프로필 ID를 유지합니다. Render와 같은 지역의 Render PostgreSQL을 사용한다면 내부 연결 주소를 사용합니다.
+
+Render에 동기화 서버 코드를 배포한 후 `/health`가 응답하고 `/sync/v1/status`에서 `"enabled": true`가 나오는지 확인합니다. 그런 다음 테스트용 연결 코드로 추첨, 완료, 칭호, 목록과 팀 업무를 확인합니다. 동기화 저장소가 준비되지 않은 동안에도 사진 인증 서버는 실행됩니다.
+
+GitHub에서는 두 플랫폼의 파일을 같은 공개 릴리즈 `v<버전>`에 첨부합니다. 첨부 파일 이름은 `daily-mission-android.apk`와 `daily-mission-windows-x64.zip`입니다.
 
 ### 미션 기록과 칭호 동기화 로컬 테스트
 

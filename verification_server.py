@@ -13,6 +13,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 from urllib.request import Request, urlopen
 
+from photo_registration import REGISTER_PATH, fingerprint, parse_invite, valid_device_token
 from sync_protocol import (
     MAX_SYNC_BYTES, SYNC_PATH, TEAM_PATH, code_fingerprint, parse_catalog, parse_snapshot, parse_title_state, valid_code,
 )
@@ -24,6 +25,7 @@ MAX_BODY = 3 * 1024 * 1024
 RESULTS = {"completed", "uncertain", "not_completed"}
 SLOTS = BoundedSemaphore(3)
 SYNC_SLOTS = BoundedSemaphore(3)
+REGISTRATION_SLOTS = BoundedSemaphore(3)
 API_URL = "https://api.openai.com/v1/responses"
 INSTRUCTIONS = (
     "Decide whether the image clearly shows the specified mission was completed. "
@@ -135,12 +137,30 @@ class VerificationHandler(BaseHTTPRequestHandler):
         if self.path in (SYNC_PATH, TEAM_PATH):
             self.sync_history(team_request=self.path == TEAM_PATH)
             return
+        if self.path == REGISTER_PATH and not getattr(self.server, "sync_preview", False):
+            self.register_photo_device()
+            return
         if self.path != "/verify" or getattr(self.server, "sync_preview", False):
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
             return
-        supplied = self.headers.get("Authorization", "").encode()
+        authorization = self.headers.get("Authorization", "")
+        supplied = authorization.encode()
         expected = ("Bearer " + self.server.access_token).encode()
         authorized = hmac.compare_digest(supplied, expected)
+        device_token = authorization.removeprefix("Bearer ")
+        registration = getattr(self.server, "photo_registration_storage", None)
+        if not authorized and authorization.startswith("Bearer ") and valid_device_token(device_token):
+            if registration is None or not REGISTRATION_SLOTS.acquire(blocking=False):
+                self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Device verification is unavailable."})
+                return
+            try:
+                invite = registration.photo_device_invite(fingerprint(device_token))
+                authorized = invite in self.server.photo_invites
+            except (OSError, sqlite3.Error):
+                self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Device verification is unavailable."})
+                return
+            finally:
+                REGISTRATION_SLOTS.release()
         public_quota = getattr(self.server, "public_quota", None)
         if not authorized and (supplied or not public_quota or not public_quota.limit):
             self.reply(HTTPStatus.UNAUTHORIZED, {"error": "Invalid access token."})
@@ -169,6 +189,40 @@ class VerificationHandler(BaseHTTPRequestHandler):
             self.reply(HTTPStatus.OK, result)
         finally:
             SLOTS.release()
+
+    def register_photo_device(self):
+        storage = getattr(self.server, "photo_registration_storage", None)
+        if storage is None or not REGISTRATION_SLOTS.acquire(blocking=False):
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Photo registration is unavailable."})
+            return
+        try:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 512:
+                    raise ValueError("Invalid registration length.")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Invalid registration.")
+                secret = parse_invite(payload.get("qr"))
+                token = payload.get("deviceToken")
+                if not secret or not valid_device_token(token):
+                    raise ValueError("Invalid registration.")
+            except (ValueError, OSError, RecursionError):
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "Invalid registration."})
+                return
+            invite = fingerprint(secret)
+            if invite not in self.server.photo_invites:
+                self.reply(HTTPStatus.UNAUTHORIZED, {"error": "Invalid registration QR."})
+            elif not storage.register_photo_device(invite, fingerprint(token)):
+                self.reply(HTTPStatus.CONFLICT, {"error": "Registration QR already used."})
+            else:
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+        except (OSError, sqlite3.Error):
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Photo registration is unavailable."})
+        finally:
+            REGISTRATION_SLOTS.release()
 
     def sync_history(self, *, team_request=False):
         storage = getattr(self.server, "sync_storage", None)
@@ -233,6 +287,24 @@ def _configured_sync(preview):
     return SyncStorage(database_url=database_url), {code_fingerprint(code): name for name, code in definitions.items()}
 
 
+def _configured_photo_registration(shared_storage):
+    invites = frozenset(os.environ.get("DAILY_MISSION_PHOTO_INVITES", "").split())
+    if not invites:
+        return None, invites
+    if any(not re.fullmatch(r"[0-9a-f]{64}", invite) for invite in invites):
+        raise ValueError("Invalid DAILY_MISSION_PHOTO_INVITES fingerprints.")
+    database_url = os.environ.get("DAILY_MISSION_SYNC_DATABASE_URL", "").strip()
+    local_path = os.environ.get("DAILY_MISSION_PHOTO_REGISTRATION_DB", "").strip()
+    if shared_storage is None and database_url.startswith(("postgresql://", "postgres://")):
+        shared_storage = SyncStorage(database_url=database_url)
+    if shared_storage is None and local_path:
+        shared_storage = SyncStorage(local_path)
+    if shared_storage is None:
+        raise ValueError("A persistent photo registration database is required.")
+    shared_storage.prepare_photo_registration()
+    return shared_storage, invites
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--sync-preview", action="store_true", help="Run only the local history sync endpoint.")
@@ -253,7 +325,15 @@ def main():
             raise
         print("History sync is disabled. Check the PostgreSQL connection and sync profile settings.")
         storage, profiles, shared_teams = None, {}, None
+    registration, invites = None, frozenset()
+    if not preview:
+        try:
+            registration, invites = _configured_photo_registration(storage)
+        except (OSError, ValueError, ImportError, sqlite3.Error):
+            print("Photo registration is disabled. Check the invite fingerprints and persistent database.")
     with ThreadingHTTPServer((host, port), VerificationHandler) as server:
+        server.photo_registration_storage = registration
+        server.photo_invites = invites
         server.access_token = access_token
         server.public_quota = PublicVerificationQuota(public_limit)
         server.sync_storage = storage

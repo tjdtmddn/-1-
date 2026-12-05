@@ -45,6 +45,7 @@ import java.util.concurrent.Executors;
 
 public final class MissionCameraActivity extends ComponentActivity {
     private static final String DIRECTORY = "captureDirectory";
+    private static final String REGISTRATION = "photoRegistration";
     private static final String TAG = "DailyMissionCamera";
     private static final int MAX_PHOTO_EDGE = 1600;
     private static final int MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -56,7 +57,12 @@ public final class MissionCameraActivity extends ComponentActivity {
     private ImageCapture capture;
     private boolean finished;
 
-    public static void open(String path) {
+    public static String noBackupDirectory() {
+        PythonActivity host = PythonActivity.mActivity;
+        return host == null ? null : host.getNoBackupFilesDir().getAbsolutePath();
+    }
+
+    public static void open(String path, boolean registration) {
         PythonActivity host = PythonActivity.mActivity;
         if (host == null || host.isFinishing()) {
             writeResult(new File(path), "error");
@@ -64,7 +70,8 @@ public final class MissionCameraActivity extends ComponentActivity {
         }
         host.runOnUiThread(() -> {
             try {
-                host.startActivity(new Intent(host, MissionCameraActivity.class).putExtra(DIRECTORY, path));
+                host.startActivity(new Intent(host, MissionCameraActivity.class)
+                        .putExtra(DIRECTORY, path).putExtra(REGISTRATION, registration));
             } catch (RuntimeException error) {
                 Log.e(TAG, "Unable to open the in-app camera", error);
                 writeResult(new File(path), "error");
@@ -123,7 +130,8 @@ public final class MissionCameraActivity extends ComponentActivity {
         screen.setGravity(Gravity.CENTER_HORIZONTAL);
 
         notice = new TextView(this);
-        notice.setText("촬영하면 사진이 AI에 전송돼요.");
+        boolean registration = getIntent().getBooleanExtra(REGISTRATION, false);
+        notice.setText(registration ? "등록 QR 전체가 보이도록 맞춰 주세요." : "촬영하면 사진이 AI에 전송돼요.");
         notice.setGravity(Gravity.CENTER);
         notice.setTextColor(Color.WHITE);
         notice.setTextSize(16);
@@ -140,7 +148,7 @@ public final class MissionCameraActivity extends ComponentActivity {
         cancel.setOnClickListener(view -> complete("cancelled"));
         actions.addView(cancel);
         shutter = new Button(this);
-        shutter.setText("촬영하고 인증");
+        shutter.setText(registration ? "QR 촬영" : "촬영하고 인증");
         shutter.setEnabled(false);
         shutter.setOnClickListener(view -> takePhoto());
         actions.addView(shutter);

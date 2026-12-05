@@ -13,6 +13,7 @@ Dialog {
     property bool showingCamera: false
     property string status: ""
     property bool requestingCamera: false
+    signal registrationRequested()
     readonly property bool capturing: !!cameraLoader.item && cameraLoader.item.takingPhoto
     modal: true
     title: "AI 사진 인증"
@@ -35,7 +36,6 @@ Dialog {
     onClosed: {
         showingCamera = false
         status = ""
-        tokenInput.clear()
     }
 
     Loader {
@@ -53,16 +53,22 @@ Dialog {
     Connections {
         target: proof.verifier
         function onCameraReady() {
+            if (!proof.requestingCamera)
+                return
             proof.requestingCamera = false
             if (proof.visible && proof.verifier.configured && !proof.verifier.busy
                     && !proof.controller.daily.completed)
                 proof.showingCamera = true
         }
         function onCameraDenied() {
+            if (!proof.requestingCamera)
+                return
             proof.requestingCamera = false
             proof.status = "기기 설정에서 카메라 권한을 허용해 주세요."
         }
         function onCameraCaptured(path) {
+            if (!proof.requestingCamera)
+                return
             proof.requestingCamera = false
             if (proof.visible) {
                 proof.status = ""
@@ -72,6 +78,8 @@ Dialog {
             }
         }
         function onCameraFailed(message) {
+            if (!proof.requestingCamera)
+                return
             proof.requestingCamera = false
             proof.status = message
         }
@@ -91,29 +99,13 @@ Dialog {
             color: proof.ink
         }
 
-        ColumnLayout {
+        Button {
             visible: proof.verifier.available && !proof.verifier.configured
             Layout.fillWidth: true
-            TextField {
-                id: tokenInput
-                objectName: "verificationToken"
-                Layout.fillWidth: true
-                placeholderText: "팀에서 받은 접속 코드"
-                echoMode: TextInput.Password
-                Accessible.name: "AI 사진 인증 접속 코드"
-                onAccepted: connectButton.clicked()
-            }
-            Button {
-                id: connectButton
-                text: "연결"
-                onClicked: {
-                    if (proof.verifier.connectService(tokenInput.text)) {
-                        tokenInput.clear()
-                        proof.openCamera()
-                    } else {
-                        proof.status = "접속 코드를 확인해 주세요."
-                    }
-                }
+            text: "등록 QR 열기"
+            onClicked: {
+                proof.close()
+                proof.registrationRequested()
             }
         }
 

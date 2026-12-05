@@ -3,7 +3,7 @@ name: Prepare Android Release APK
 on:
   push:
     branches:
-      - codex/android-release-0.1.11
+      - codex/android-release-0.1.12
   workflow_dispatch:
 
 permissions:

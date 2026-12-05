@@ -10,6 +10,7 @@ ColumnLayout {
     property bool takingPhoto: false
     signal photoSaved(string path)
     signal cameraError(string message)
+    property string captureLabel: "촬영하고 인증"
 
     MediaDevices { id: devices }
 
@@ -51,7 +52,7 @@ ColumnLayout {
     Button {
         objectName: "captureMissionPhoto"
         Layout.alignment: Qt.AlignHCenter
-        text: cameraPanel.takingPhoto ? "촬영 중" : "촬영하고 인증"
+        text: cameraPanel.takingPhoto ? "촬영 중" : cameraPanel.captureLabel
         enabled: shot.readyForCapture && cameraPanel.destination.length > 0 && !cameraPanel.takingPhoto
         onClicked: {
             cameraPanel.takingPhoto = true

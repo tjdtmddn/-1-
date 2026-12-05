@@ -401,7 +401,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: controller.updater.enabled || controller.historySync.available ? "설정" : "추첨 모션 설정"
+        title: "설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
@@ -463,6 +463,18 @@ ApplicationWindow {
                         text: controller.updater.state === "ready" ? "설치 화면 열기" : "업데이트"
                         onClicked: controller.updater.update()
                     }
+                }
+            }
+            PaperButton {
+                objectName: "openPhotoRegistration"
+                visible: controller.photoVerifier.available
+                Layout.fillWidth: true
+                text: controller.photoVerifier.configured ? "AI 사진 인증 · 등록됨" : "AI 사진 인증 QR 등록"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: {
+                    animationSettings.close()
+                    photoRegistration.open()
                 }
             }
             PaperButton {
@@ -557,8 +569,21 @@ ApplicationWindow {
         }
     }
 
+    PhotoRegistration {
+        id: photoRegistration
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(405, window.width - 28)
+        verifier: controller.photoVerifier
+        mobile: window.mobile
+        cardColor: window.card
+        borderColor: window.edge
+        ink: window.ink
+    }
+
     PhotoProof {
         id: photoProof
+        onRegistrationRequested: photoRegistration.open()
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(405, window.width - 28)
@@ -1216,7 +1241,12 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignHCenter
                             text: controller.daily.completed ? "완료됨" : window.mobile ? "카메라로 인증" : "사진으로 인증"
                             enabled: !controller.daily.completed
-                            onClicked: photoProof.open()
+                            onClicked: {
+                                if (controller.photoVerifier.available && !controller.photoVerifier.configured)
+                                    photoRegistration.open()
+                                else
+                                    photoProof.open()
+                            }
                         }
 
                         PaperButton {

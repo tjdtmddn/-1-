@@ -29,7 +29,8 @@ APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
-    "photo_verifier.py", "PhotoProof.qml",
+    "photo_verifier.py", "PhotoProof.qml", "PhotoRegistration.qml",
+    "photo_credentials.py", "photo_registration.py", "photo_qr_reader.py", "jsQR.js", "jsQR.license.txt",
     "team_controller.py", "team_missions.py", "monthly_history.py", "title_system.py",
     "history_sync.py", "sync_protocol.py",
 )
@@ -101,6 +102,9 @@ def configure_buildozer(spec: Path, pyside_wheel: Path, *, prepared_sdk=False) -
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
     app["android.enable_androidx"] = "True"
+    included = app.get("source.include_exts", "py,png,jpg,kv,atlas,qml")
+    extensions = [ext.strip() for ext in included.split(",") if ext.strip()]
+    app["source.include_exts"] = ",".join(dict.fromkeys([*extensions, "py", "qml", "png", "js", "txt"]))
     if prepared_sdk:
         app["android.skip_update"] = "True"
     dependencies = [item.strip() for item in app.get("android.gradle_dependencies", "").split(",") if item.strip()]

@@ -33,7 +33,8 @@ def main():
             "--distpath", str(work / "dist"), "--workpath", str(work / "build"),
             "--hidden-import", "PySide6.QtQuick", "--hidden-import", "PySide6.QtMultimedia",
         ]
-        for resource in (*sorted(root.glob("*.qml")), root / "windows_update.ps1"):
+        for resource in (*sorted(root.glob("*.qml")), *(root / name for name in
+                         ("windows_update.ps1", "jsQR.js", "jsQR.license.txt"))):
             command.extend(("--add-data", f"{resource}:."))
         subprocess.run([*command, str(root / "app.py")], cwd=root, check=True)
         built = work / "dist" / name

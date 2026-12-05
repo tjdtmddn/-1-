@@ -41,6 +41,27 @@ class SyncStorage:
                 )
             """)
 
+    def prepare_photo_registration(self):
+        with self._transaction() as execute:
+            execute("""
+                CREATE TABLE IF NOT EXISTS photo_registration (
+                    invite TEXT PRIMARY KEY,
+                    device TEXT NOT NULL UNIQUE
+                )
+            """)
+
+    def register_photo_device(self, invite, device):
+        with self._transaction(invite) as execute:
+            execute("INSERT INTO photo_registration (invite, device) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    (invite, device))
+            row = execute("SELECT device FROM photo_registration WHERE invite = ?", (invite,)).fetchone()
+            return row is not None and row[0] == device
+
+    def photo_device_invite(self, device):
+        with self._transaction(device) as execute:
+            row = execute("SELECT invite FROM photo_registration WHERE device = ?", (device,)).fetchone()
+            return row[0] if row else ""
+
     @contextmanager
     def _transaction(self, profile=None):
         if self.database_url:
