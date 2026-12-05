@@ -1,9 +1,11 @@
 import unittest
 from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from app import MissionController
-from draw_storage import DailyDraw
+from draw_storage import DailyDraw, list_records, photo_path, register_photo, replace_draw, save_draw
 from missions import Mission
 
 
@@ -15,31 +17,44 @@ class ImageVerificationCompletionTests(unittest.TestCase):
         self.controller._today = self.draw.date
         self.controller._daily = {"completed": False}
 
-    def test_confirmed_image_marks_the_same_daily_mission_complete(self):
-        with patch("app.mark_completed", return_value=True) as mark, \
+    def test_photo_is_saved_with_its_draw_and_replaced_draws_are_rejected(self):
+        with TemporaryDirectory() as folder:
+            database = Path(folder) / "evidence.sqlite3"
+            save_draw(self.draw, database)
+            replacement = DailyDraw(self.draw.date, Mission("new-mission", "산책하기", "쉬움"))
+            replace_draw(replacement, self.draw.mission.id, database)
+            jpeg = b"\xff\xd8\xff\xd9"
+            self.assertFalse(register_photo(self.draw, jpeg, database))
+            self.assertFalse(photo_path(self.draw, database).exists())
+            self.assertTrue(register_photo(replacement, jpeg, database))
+            self.assertTrue(list_records(database)[0].completed)
+            self.assertEqual(photo_path(replacement, database).read_bytes(), jpeg)
+
+    def test_registered_photo_marks_the_same_daily_mission_complete(self):
+        with patch("app.register_photo", return_value=True) as mark, \
                 patch.object(self.controller, "refresh"):
             self.controller._photo_finished(
-                self.draw, "completed", "책을 읽는 모습이 보입니다."
+                self.draw, b"jpeg"
             )
 
-        mark.assert_called_once_with(self.draw)
-        self.assertIn("책을 읽는 모습", self.controller.photoStatus)
+        mark.assert_called_once_with(self.draw, b"jpeg")
+        self.assertIn("인증샷이 저장됐어요", self.controller.photoStatus)
 
-    def test_unclear_image_does_not_mark_mission_complete(self):
-        with patch("app.mark_completed") as mark:
+    def test_unreadable_photo_does_not_mark_mission_complete(self):
+        with patch("app.register_photo") as mark:
             self.controller._photo_finished(
-                self.draw, "uncertain", "시간은 사진으로 확인할 수 없습니다."
+                self.draw, b""
             )
 
         mark.assert_not_called()
-        self.assertIn("시간은 사진으로 확인할 수 없습니다", self.controller.photoStatus)
+        self.assertIn("이미지를 읽을 수 없어요", self.controller.photoStatus)
 
-    def test_confirmed_image_does_not_complete_a_replaced_mission(self):
-        with patch("app.mark_completed", return_value=False) as mark, \
+    def test_photo_does_not_complete_a_replaced_mission(self):
+        with patch("app.register_photo", return_value=False) as mark, \
                 patch.object(self.controller, "refresh"):
-            self.controller._photo_finished(self.draw, "completed", "확인됨")
+            self.controller._photo_finished(self.draw, b"jpeg")
 
-        mark.assert_called_once_with(self.draw)
+        mark.assert_called_once_with(self.draw, b"jpeg")
         self.assertIn("미션이 변경", self.controller.photoStatus)
 
 

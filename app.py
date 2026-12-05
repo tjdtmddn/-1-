@@ -15,14 +15,15 @@ from draw_storage import (
     DailyDraw,
     list_records,
     load_draw,
-    mark_completed,
+    photo_path,
+    register_photo,
     replace_draw,
     save_draw,
 )
 from history_sync import HistorySync
 from mission_catalog import active_missions, delete_mission, list_catalog, save_mission
 from mission_history import HistoryFormatError
-from missions import DIFFICULTIES, MISSION_TYPE_LABELS, MISSION_TYPES
+from missions import DIFFICULTIES, MISSION_TYPE_LABELS, MISSION_TYPES, Mission
 from photo_verifier import PhotoVerifier
 from admin_auth import get_admin_pin, MAX_PIN_ATTEMPTS
 from team_controller import TeamController
@@ -52,9 +53,9 @@ class MissionController(QObject):
         super().__init__()
         self._updater = AppUpdater(self.mobile, self)
         self._settings = QSettings("DailyMission", "DailyMission")
-        self._photo_verifier = PhotoVerifier(self._settings, self)
+        self._photo_verifier = PhotoVerifier(self)
         self._photo_verifier.finished.connect(self._photo_finished)
-        self._history_sync = HistorySync(self)
+        self._history_sync = HistorySync(self, settings=self._settings)
         self._team = TeamController(self, sync=self._history_sync)
         self._history_sync.recordsChanged.connect(self.refresh)
         self._photo_status = ""
@@ -508,17 +509,19 @@ class MissionController(QObject):
         return True
 
     @Slot(str)
-    def verifyCapture(self, path):
+    def registerCapture(self, path):
         expected = self._photo_verifier.capturePath()
         if path and expected and Path(path).resolve() == Path(expected).resolve():
-            self._verify_photo(expected, captured=True)
+            self._register_photo(expected, captured=True)
 
     @Slot(QUrl)
-    def verifyImage(self, url):
-        if not self.mobile and url.isLocalFile():
-            self._verify_photo(url.toLocalFile(), captured=False)
+    def registerImage(self, url):
+        if url.isLocalFile():
+            self._register_photo(url.toLocalFile(), captured=False)
+        elif self.mobile and url.scheme() == "content":
+            self._register_photo(url.toString(QUrl.ComponentFormattingOption.FullyEncoded), captured=False)
 
-    def _verify_photo(self, path, *, captured):
+    def _register_photo(self, path, *, captured):
         verifier = self._photo_verifier
         if verifier.busy:
             return
@@ -527,7 +530,7 @@ class MissionController(QObject):
                 draw = load_draw(self._today, mission_type=self._mission_type)
                 if draw is not None and draw.mission.id == self._daily.get("missionId"):
                     self._photo_status = ""
-                    verifier.propose(draw, path, captured=captured)
+                    verifier.prepare(draw, path, captured=captured)
                     return
             self._photo_status = "인증할 수 있는 오늘의 미션이 없어요."
         except (sqlite3.Error, OSError, HistoryFormatError):
@@ -540,23 +543,31 @@ class MissionController(QObject):
     def discardCapture(self, path):
         self._photo_verifier.discardCapture(path)
 
-    def _photo_finished(self, draw, verdict, reason):
-        if draw.date != date.today():
-            self.refresh()
+    def _photo_finished(self, draw, data):
+        if not data:
+            self._photo_status = "이미지를 읽을 수 없어요. 사진을 다시 선택하거나 촬영해 주세요."
+            self.changed.emit()
             return
-        if verdict == "completed":
-            try:
-                if not mark_completed(draw):
-                    self._photo_status = "미션이 변경되어 완료 처리하지 않았어요."
-                else:
-                    self._photo_status = reason or "사진 인증을 완료했어요."
-                    self._history_sync.schedule()
-            except (sqlite3.Error, OSError, HistoryFormatError):
-                self._photo_status = "완료 판정은 받았지만 기록을 저장하지 못했어요."
-            self.refresh()
-            return
-        self._photo_status = reason or "사진에서 완료를 확인하지 못했어요."
-        self.changed.emit()
+        try:
+            if not register_photo(draw, data):
+                self._photo_status = "미션이 변경되었거나 이미 완료됐어요."
+            else:
+                self._photo_status = "인증샷이 저장됐어요."
+                self._history_sync.schedule()
+        except (sqlite3.Error, OSError, ValueError, HistoryFormatError):
+            self._photo_status = "인증샷을 저장할 수 없어요. 다시 시도해 주세요."
+        self.refresh()
+
+    @Slot(str, str, result=QUrl)
+    def proofImage(self, day, mission_type):
+        for record in self._records:
+            if record["completed"] and record["date"] == day and record["missionType"] == mission_type:
+                mission = Mission(record["missionId"], record["content"], record["difficulty"])
+                path = photo_path(DailyDraw(date.fromisoformat(day), mission, mission_type))
+                if path.is_file():
+                    return QUrl.fromLocalFile(str(path))
+                break
+        return QUrl()
 
     @Slot(int)
     def changeMonth(self, offset):

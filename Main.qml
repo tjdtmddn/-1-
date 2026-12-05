@@ -401,7 +401,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: controller.updater.enabled || controller.historySync.available ? "설정" : "추첨 모션 설정"
+        title: "설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
@@ -469,7 +469,7 @@ ApplicationWindow {
                 objectName: "openHistorySync"
                 visible: controller.historySync.available
                 Layout.fillWidth: true
-                text: "미션과 칭호 동기화"
+                text: "Wi-Fi 동기화"
                 fill: window.lilac
                 textColor: window.ink
                 onClicked: {
@@ -493,7 +493,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: Math.min(405, window.width - 28)
         modal: true
-        title: controller.historySync.localPreview ? "동기화 테스트" : "미션과 칭호 동기화"
+        title: "Wi-Fi 동기화"
         onClosed: historySyncCode.clear()
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
 
@@ -502,19 +502,52 @@ ApplicationWindow {
             InkText {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: controller.historySync.localPreview
-                    ? "이 PC의 테스트 서버에 미션 기록, 목록과 칭호를 공유합니다."
-                    : "같은 연결 코드를 쓰는 기기끼리 미션 기록·목록과 칭호를 공유해요. 공용 팀에 참여하면 팀 이름, 표시 이름, 완료 상태도 Daily Mission의 Render 서버에 저장돼요."
+                text: "두 기기를 같은 Wi-Fi에 연결하세요. 한쪽에서 공유를 열고 다른 쪽에 연결 정보를 입력하세요."
+            }
+            PaperButton {
+                objectName: "openLanHost"
+                visible: !controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "이 기기에서 공유 열기"
+                enabled: !controller.historySync.busy
+                onClicked: controller.historySync.startHosting()
+            }
+            TextField {
+                objectName: "lanPairingInfo"
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                text: controller.historySync.pairingInfo
+                Accessible.name: "Wi-Fi 연결 정보"
+            }
+            PaperButton {
+                objectName: "copyLanPairing"
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "내 기기용 연결 정보 복사"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: controller.historySync.copyPairing()
+            }
+            PaperButton {
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "팀원용 연결 정보 생성 및 복사"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: controller.historySync.copyMemberPairing()
             }
             TextField {
                 id: historySyncCode
                 objectName: "historySyncCode"
-                visible: !controller.historySync.connected
+                visible: !controller.historySync.pairingInfo
                 enabled: !controller.historySync.busy
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
-                placeholderText: "동기화 연결 코드"
-                Accessible.name: "미션 기록 동기화 연결 코드"
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                placeholderText: "다른 기기에서 복사한 Wi-Fi 연결 정보"
+                Accessible.name: "다른 기기에서 복사한 Wi-Fi 연결 정보"
             }
             InkText {
                 objectName: "historySyncStatus"
@@ -526,25 +559,30 @@ ApplicationWindow {
             PaperButton {
                 objectName: "startHistorySync"
                 Layout.fillWidth: true
-                text: controller.historySync.connected ? "지금 동기화" : "연결 및 동기화"
+                text: historySyncCode.text.trim().length > 0 ? "연결 및 동기화" : "지금 동기화"
                 enabled: !controller.historySync.busy
                     && (controller.historySync.connected || historySyncCode.text.trim().length > 0)
                 onClicked: {
-                    if (controller.historySync.connected) {
-                        controller.historySync.syncNow()
-                    } else {
+                    if (historySyncCode.text.trim().length > 0) {
                         controller.historySync.connectCode(historySyncCode.text)
                         historySyncCode.clear()
+                    } else {
+                        controller.historySync.syncNow()
                     }
                 }
             }
             PaperButton {
-                visible: controller.historySync.connected || controller.historySync.busy
+                visible: !!controller.historySync.pairingInfo || controller.historySync.connected || controller.historySync.busy
                 Layout.fillWidth: true
-                text: "연결 해제"
+                text: controller.historySync.pairingInfo ? "이 기기의 공유 닫기" : "연결 해제"
                 fill: window.lilac
                 textColor: window.ink
-                onClicked: controller.historySync.disconnect()
+                onClicked: {
+                    if (controller.historySync.pairingInfo)
+                        controller.historySync.stopHosting()
+                    else
+                        controller.historySync.disconnectPeer()
+                }
             }
         }
     }
@@ -1214,7 +1252,7 @@ ApplicationWindow {
                         PaperButton {
                             objectName: "completeButton"
                             Layout.alignment: Qt.AlignHCenter
-                            text: controller.daily.completed ? "완료됨" : window.mobile ? "카메라로 인증" : "사진으로 인증"
+                            text: controller.daily.completed ? "완료됨" : "인증샷 등록"
                             enabled: !controller.daily.completed
                             onClicked: photoProof.open()
                         }
@@ -1690,7 +1728,7 @@ ApplicationWindow {
                                 ? window.visibleHistoryRecords[recordList.currentIndex]
                                 : window.calendarSelection ? null : window.visibleHistoryRecords[0]
                             Layout.fillWidth: true
-                            Layout.minimumHeight: window.mobile ? Math.max(108, recordCopy.implicitHeight + 24) : 108
+                            Layout.minimumHeight: Math.max(108, recordCopy.implicitHeight + 24)
                             radius: window.mobile ? 16 : 9
                             color: window.card
                             border.color: window.edge
@@ -1721,6 +1759,17 @@ ApplicationWindow {
                                           + (recordDetail.entry.completed ? "완료" : "진행 중") : ""
                                     color: window.plum
                                     font.pixelSize: 12
+                                }
+                                Image {
+                                    objectName: "recordProofImage"
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: visible ? 145 : 0
+                                    visible: status === Image.Ready
+                                    source: recordDetail.entry && recordDetail.entry.completed
+                                        ? controller.proofImage(recordDetail.entry.date, recordDetail.entry.missionType) : ""
+                                    sourceSize: Qt.size(500, 500)
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
                                 }
                             }
                         }
@@ -1761,7 +1810,7 @@ ApplicationWindow {
                         color: window.muted
                         text: teamPage.team.online
                             ? "공용 팀의 초대 코드를 팀원에게 전달하세요."
-                            : "현재는 이 기기의 팀을 보고 있어요. 다른 기기와 팀을 공유하려면 설정에서 동기화를 연결하세요."
+                            : "같은 Wi-Fi에 있는 팀원과 함께하려면 설정에서 Wi-Fi 동기화를 연결하세요."
                     }
                     TextField {
                         id: memberName

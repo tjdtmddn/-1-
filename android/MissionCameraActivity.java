@@ -64,7 +64,8 @@ public final class MissionCameraActivity extends ComponentActivity {
         }
         host.runOnUiThread(() -> {
             try {
-                host.startActivity(new Intent(host, MissionCameraActivity.class).putExtra(DIRECTORY, path));
+                host.startActivity(new Intent(host, MissionCameraActivity.class)
+                        .putExtra(DIRECTORY, path));
             } catch (RuntimeException error) {
                 Log.e(TAG, "Unable to open the in-app camera", error);
                 writeResult(new File(path), "error");
@@ -123,7 +124,7 @@ public final class MissionCameraActivity extends ComponentActivity {
         screen.setGravity(Gravity.CENTER_HORIZONTAL);
 
         notice = new TextView(this);
-        notice.setText("촬영하면 사진이 AI에 전송돼요.");
+        notice.setText("촬영한 사진을 인증샷으로 저장해요.");
         notice.setGravity(Gravity.CENTER);
         notice.setTextColor(Color.WHITE);
         notice.setTextSize(16);
@@ -140,7 +141,7 @@ public final class MissionCameraActivity extends ComponentActivity {
         cancel.setOnClickListener(view -> complete("cancelled"));
         actions.addView(cancel);
         shutter = new Button(this);
-        shutter.setText("촬영하고 인증");
+        shutter.setText("촬영하고 등록");
         shutter.setEnabled(false);
         shutter.setOnClickListener(view -> takePhoto());
         actions.addView(shutter);

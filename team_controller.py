@@ -125,7 +125,7 @@ class TeamController(QObject):
                         self._creation = None
                     self._error = payload["error"]
                 elif status == 401:
-                    self._sync.disconnect()
+                    self._sync.disconnectPeer()
                     self._error = "공용 팀에 다시 연결해 주세요."
                 else:
                     self._error = "공용 팀 서버에 연결하지 못했어요. 다시 시도해 주세요."

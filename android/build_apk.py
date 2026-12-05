@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
@@ -29,27 +28,18 @@ APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
-    "photo_verifier.py", "PhotoProof.qml",
+    "photo_verifier.py", "PhotoProof.qml", "PhotoFileDialog.qml",
     "team_controller.py", "team_missions.py", "monthly_history.py", "title_system.py",
-    "history_sync.py", "sync_protocol.py",
+    "history_sync.py", "lan_sync_server.py", "sync_protocol.py", "sync_storage.py", "team_sync_store.py",
 )
 
 
 def stage_app(destination: Path) -> None:
-    default_service_url = run_path(str(PROJECT / "photo_service_config.py"))["SERVICE_URL"]
-    service_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or default_service_url
-    if service_url:
-        url = urlsplit(service_url)
-        if (url.scheme != "https" or not url.hostname or url.username is not None
-                or url.path != "/verify" or url.query or url.fragment or url.port == 0):
-            raise ValueError("DAILY_MISSION_VERIFY_URL must be a public HTTPS /verify URL without credentials.")
     destination.mkdir(parents=True, exist_ok=False)
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
     shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
-    if service_url:
-        (destination / "photo_service_config.py").write_text(f"SERVICE_URL = {service_url!r}\n", encoding="utf-8")
 
 
 def parse_args():
@@ -101,6 +91,8 @@ def configure_buildozer(spec: Path, pyside_wheel: Path, *, prepared_sdk=False) -
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
     app["android.enable_androidx"] = "True"
+    requirements = [part.strip() for part in app["requirements"].split(",") if part.strip()]
+    app["requirements"] = ", ".join(dict.fromkeys([*requirements, "openssl", "asn1crypto", "ecdsa", "six"]))
     if prepared_sdk:
         app["android.skip_update"] = "True"
     dependencies = [item.strip() for item in app.get("android.gradle_dependencies", "").split(",") if item.strip()]

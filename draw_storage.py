@@ -1,5 +1,6 @@
 import sqlite3
 import sys
+from tempfile import NamedTemporaryFile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -159,6 +160,37 @@ def mark_completed(draw: DailyDraw, db_path: Path = DEFAULT_DB_PATH) -> bool:
         if record is None or _draw_from_record(draw.date, record) != draw:
             return False
         store.complete(draw.date, draw.mission_type)
+        return True
+
+
+def photo_path(draw, db_path=DEFAULT_DB_PATH):
+    record = SyncRecord(draw.date.isoformat(), draw.mission_type, draw.mission.id,
+                        draw.mission.content, draw.mission.difficulty, True)
+    directory = Path(db_path).with_suffix(".photos")
+    return directory / f"{record.date}-{record.mission_type}-{record.identity}.jpg"
+
+
+def register_photo(draw, data, db_path=DEFAULT_DB_PATH):
+    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+        raise ValueError("Invalid JPEG proof.")
+    with _open_history(db_path) as (store, _):
+        record = store.records.get(draw.date.isoformat(), {}).get(draw.mission_type)
+        if record is None or record["completed"] or _draw_from_record(draw.date, record) != draw:
+            return False
+        target = photo_path(draw, db_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=target.parent, delete=False) as image:
+            temporary = Path(image.name)
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(target)
+            try:
+                store.complete(draw.date, draw.mission_type)
+            except (OSError, HistoryFormatError):
+                target.unlink(missing_ok=True)
+                raise
+        finally:
+            temporary.unlink(missing_ok=True)
         return True
 
 
