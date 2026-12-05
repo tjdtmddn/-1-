@@ -43,7 +43,7 @@ jobs:
           echo "209e2727c4a07cdf0acfd1b1629d3ea2aef8a12ad98f81ca3a6d7b10fe9da0bb $apk" | sha256sum -c
           adb install --abi arm64-v8a "$apk"
           adb logcat -c
-          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p org.dailymission.dailymission
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n org.dailymission.dailymission/org.kivy.android.PythonActivity || true
           sleep 20
           adb logcat -d -v brief > "$RUNNER_TEMP/startup.log"
           grep -E 'PythonActivity|org.dailymission|Traceback|ModuleNotFound|ImportError|FATAL EXCEPTION|Fatal signal|QQml|NoClassDefFound|UnsatisfiedLink' "$RUNNER_TEMP/startup.log" | tail -n 100 || true
