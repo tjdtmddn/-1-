@@ -1,5 +1,3 @@
-import base64
-import json
 import logging
 import os
 import sys
@@ -8,36 +6,14 @@ from time import monotonic
 
 from PySide6.QtCore import (
     QBuffer, QByteArray, QCameraPermission, QFile, QIODevice, QObject, Property, QStandardPaths, QTemporaryDir,
-    QThreadPool, QTimer, Qt, QUrl, Signal, Slot,
+    QThreadPool, QTimer, Qt, Signal, Slot,
 )
 from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QPainter
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-
-try:
-    from photo_service_config import SERVICE_URL
-except ModuleNotFoundError:
-    SERVICE_URL = ""
 
 
 MAX_IMAGE = 2 * 1024 * 1024
 MAX_UPLOAD = 20 * 1024 * 1024
-MAX_RESPONSE = 16384
-RENDER_REQUEST_TIMEOUT_MS = 120_000
-REQUEST_TIMEOUT_MS = 32_000
 LOGGER = logging.getLogger(__name__)
-
-
-def endpoint_is_allowed(url: QUrl) -> bool:
-    return (
-        url.isValid() and bool(url.host()) and not url.userInfo()
-        and not url.hasQuery() and not url.hasFragment() and url.path() == "/verify"
-        and (url.scheme() == "https" or
-             (url.scheme() == "http" and url.host() in {"localhost", "127.0.0.1", "::1"}))
-    )
-
-
-def valid_token(token):
-    return bool(token) and len(token) <= 512 and token.isascii() and token.isprintable()
 
 
 def image_as_jpeg(path: str) -> bytes:
@@ -89,52 +65,26 @@ def image_as_jpeg(path: str) -> bytes:
 
 class PhotoVerifier(QObject):
     changed = Signal()
-    finished = Signal(object, str, str)
+    finished = Signal(object, bytes)
     cameraReady = Signal()
     cameraDenied = Signal()
     cameraCaptured = Signal(str)
     cameraFailed = Signal(str)
     _prepared = Signal(object, bytes)
+    _decoded_invite = Signal(str)
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        managed_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or SERVICE_URL
-        url = QUrl(managed_url or settings.value("photo/endpoint", "", type=str))
-        self._endpoint = url.toString() if endpoint_is_allowed(url) else ""
-        token = os.environ.get("DAILY_MISSION_VERIFY_TOKEN", "").strip()
-        self._token = token if managed_url and self._endpoint and valid_token(token) else ""
-        self._requires_token = not managed_url
         self._busy = False
-        self._request = None
-        self._network = QNetworkAccessManager(self)
-        self._deadline = QTimer(self, singleShot=True)
-        self._deadline.timeout.connect(self._abort)
-        self._prepared.connect(self._send, Qt.ConnectionType.QueuedConnection)
+        self._prepared.connect(self._finish, Qt.ConnectionType.QueuedConnection)
         self._camera_files = QTemporaryDir()
         self._native_camera_timer = QTimer(self, interval=200)
         self._native_camera_timer.timeout.connect(self._check_native_camera)
         self._native_camera_deadline = 0
 
     @Property(bool, notify=changed)
-    def available(self):
-        return bool(self._endpoint)
-
-    @Property(bool, notify=changed)
-    def configured(self):
-        return self.available and (not self._requires_token or bool(self._token))
-
-    @Property(bool, notify=changed)
     def busy(self):
         return self._busy
-
-    @Slot(str, result=bool)
-    def connectService(self, token):
-        token = token.strip()
-        if not self.available or not valid_token(token):
-            return False
-        self._token = token
-        self.changed.emit()
-        return True
 
     @Slot()
     def requestCamera(self):
@@ -214,6 +164,7 @@ class PhotoVerifier(QObject):
             return ""
         return self._camera_files.filePath("mission.jpg")
 
+    @Slot(str)
     def discardCapture(self, path):
         expected = self.capturePath()
         if path and expected and Path(path).resolve() == Path(expected).resolve():
@@ -222,24 +173,17 @@ class PhotoVerifier(QObject):
             except OSError:
                 pass
 
-    def propose(self, draw, path):
+    def prepare(self, draw, path, *, captured=True):
         if self._busy:
             return
-        url = QUrl(self._endpoint)
-        if not self.configured or not endpoint_is_allowed(url):
-            self.discardCapture(path)
-            self.finished.emit(draw, "error", "사진 인증 서비스 연결을 확인해 주세요.")
-            return
-
-        access_token = self._token
         self._busy = True
         self.changed.emit()
 
-        def prepare():
+        def read():
             data = b""
             try:
-                if sys.platform == "android":
-                    # The in-app camera has already oriented and re-encoded this private file.
+                if captured and sys.platform == "android":
+                    # CameraX already oriented and re-encoded this private file.
                     with open(path, "rb") as photo:
                         data = photo.read(MAX_IMAGE + 1)
                     if len(data) > MAX_IMAGE or not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
@@ -248,66 +192,15 @@ class PhotoVerifier(QObject):
                     data = image_as_jpeg(path)
             except (OSError, ValueError, RuntimeError):
                 data = b""
-                LOGGER.warning("Unable to prepare the captured mission photo", exc_info=True)
+                LOGGER.warning("Unable to prepare the mission photo", exc_info=True)
             finally:
-                self.discardCapture(path)
-                self._prepared.emit((draw, url, access_token), data)
+                if captured:
+                    self.discardCapture(path)
+                self._prepared.emit(draw, data)
 
-        QThreadPool.globalInstance().start(prepare)
+        QThreadPool.globalInstance().start(read)
 
-    def _send(self, job, data):
-        draw, url, token = job
-        if not data:
-            self._finish(draw, "error", "촬영한 사진을 읽을 수 없어요. 다시 찍어 주세요.")
-            return
-        request = QNetworkRequest(url)
-        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
-        if token:
-            request.setRawHeader(b"Authorization", ("Bearer " + token).encode("ascii"))
-        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
-                             QNetworkRequest.RedirectPolicy.ManualRedirectPolicy)
-        # Render's free service can take about a minute to wake after inactivity.
-        timeout = RENDER_REQUEST_TIMEOUT_MS if url.host().endswith(".onrender.com") else REQUEST_TIMEOUT_MS
-        request.setTransferTimeout(timeout)
-        payload = json.dumps({"mission": draw.mission.content, "image": base64.b64encode(data).decode()}).encode()
-        reply = self._network.post(request, QByteArray(payload))
-        self._request = reply
-        reply.setReadBufferSize(MAX_RESPONSE + 1)
-        reply.readyRead.connect(lambda: reply.abort() if reply.bytesAvailable() > MAX_RESPONSE else None)
-        reply.finished.connect(lambda: self._read_reply(draw, reply))
-        self._deadline.start(timeout + 3000)
-
-    def _abort(self):
-        if self._request is not None:
-            self._request.abort()
-
-    def _read_reply(self, draw, reply):
-        self._deadline.stop()
-        self._request = None
-        verdict, reason = "error", "사진 인증에 실패했어요. 연결을 확인하고 다시 시도해 주세요."
-        try:
-            status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
-            if status == 401:
-                self._token = ""
-                self._requires_token = True
-                reason = "AI 사진 인증 접속 코드를 다시 입력해 주세요."
-            elif status == 429:
-                reason = "오늘 사용할 수 있는 AI 사진 인증 횟수를 다 썼어요. 나중에 다시 시도해 주세요."
-            elif reply.error() == QNetworkReply.NetworkError.NoError and status == 200:
-                data = bytes(reply.read(MAX_RESPONSE + 1))
-                if len(data) > MAX_RESPONSE:
-                    raise ValueError("Response too large.")
-                result = json.loads(data)
-                if (isinstance(result, dict) and result.get("verdict") in ("completed", "uncertain", "not_completed")
-                        and isinstance(result.get("reason"), str)):
-                    verdict, reason = result["verdict"], result["reason"][:240]
-        except (UnicodeError, ValueError, TypeError):
-            pass
-        finally:
-            reply.deleteLater()
-        self._finish(draw, verdict, reason)
-
-    def _finish(self, draw, verdict, reason):
+    def _finish(self, draw, data):
         self._busy = False
         self.changed.emit()
-        self.finished.emit(draw, verdict, reason)
+        self.finished.emit(draw, data)

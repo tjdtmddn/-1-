@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
@@ -19,31 +18,28 @@ TLS_PLUGIN = "libplugins_tls_qopensslbackend_arm64-v8a.so"
 TLS_APK_FILES = {f"lib/arm64-v8a/{name}" for name in ("libssl_3.so", "libcrypto_3.so", TLS_PLUGIN)}
 CAMERA_BRIDGE = "lib/arm64-v8a/libdaily_mission_camera.so"
 CAMERA_ACTIVITY = b"Lorg/dailymission/camera/MissionCameraActivity;"
+UPDATE_COMPONENTS = {
+    b"Lorg/dailymission/update/UpdateInstallerActivity;",
+    b"Lorg/dailymission/update/UpdateInstallerActivity$ApkProvider;",
+    b"Lorg/dailymission/update/UpdateInstallerActivity$RestartReceiver;",
+}
 CAMERAX_VERSION = "1.4.2"
 APP_FILES = (
     "app.py", "admin_auth.py", "draw.py", "draw_storage.py", "mission_catalog.py",
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
-    "photo_verifier.py", "PhotoProof.qml",
-    "team_controller.py", "team_missions.py", "monthly_history.py",
+    "photo_verifier.py", "PhotoProof.qml", "PhotoFileDialog.qml",
+    "team_controller.py", "team_missions.py", "monthly_history.py", "title_system.py",
+    "history_sync.py", "lan_sync_server.py", "sync_protocol.py", "sync_storage.py", "team_sync_store.py",
 )
 
 
 def stage_app(destination: Path) -> None:
-    default_service_url = run_path(str(PROJECT / "photo_service_config.py"))["SERVICE_URL"]
-    service_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or default_service_url
-    if service_url:
-        url = urlsplit(service_url)
-        if (url.scheme != "https" or not url.hostname or url.username is not None
-                or url.path != "/verify" or url.query or url.fragment or url.port == 0):
-            raise ValueError("DAILY_MISSION_VERIFY_URL must be a public HTTPS /verify URL without credentials.")
     destination.mkdir(parents=True, exist_ok=False)
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
     shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
-    if service_url:
-        (destination / "photo_service_config.py").write_text(f"SERVICE_URL = {service_url!r}\n", encoding="utf-8")
 
 
 def parse_args():
@@ -82,7 +78,7 @@ def parse_args():
     return args
 
 
-def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
+def configure_buildozer(spec: Path, pyside_wheel: Path, *, prepared_sdk=False) -> None:
     versions = run_path(str(PROJECT / "app_version.py"))
     config = ConfigParser(interpolation=None)
     if not config.read(spec, encoding="utf-8") or not config.has_section("app"):
@@ -95,6 +91,10 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     app["android.release_artifact"] = "apk"
     app["icon.filename"] = "mission-icon.png"
     app["android.enable_androidx"] = "True"
+    requirements = [part.strip() for part in app["requirements"].split(",") if part.strip()]
+    app["requirements"] = ", ".join(dict.fromkeys([*requirements, "openssl", "asn1crypto", "ecdsa", "six"]))
+    if prepared_sdk:
+        app["android.skip_update"] = "True"
     dependencies = [item.strip() for item in app.get("android.gradle_dependencies", "").split(",") if item.strip()]
     dependencies += [f"androidx.camera:{module}:{CAMERAX_VERSION}"
                      for module in ("camera-camera2", "camera-lifecycle", "camera-view")]
@@ -102,13 +102,13 @@ def configure_buildozer(spec: Path, pyside_wheel: Path) -> None:
     app["android.gradle_dependencies"] = ", ".join(dict.fromkeys(dependencies))
     permissions = [permission.strip() for permission in app.get("android.permissions", "").split(",")]
     permissions = [permission for permission in permissions if permission]
-    for name in ("INTERNET", "CAMERA"):
+    for name in ("INTERNET", "CAMERA", "REQUEST_INSTALL_PACKAGES"):
         full_name = "android.permission." + name
         if name not in permissions and full_name not in permissions:
             permissions.append(full_name)
     app["android.permissions"] = ", ".join(permissions)
     hook = spec.parent.parent / "qt_android_hook.py"
-    for file in (hook.name, "MissionCameraActivity.java", "mission_camera_bridge.c"):
+    for file in (hook.name, "MissionCameraActivity.java", "UpdateInstallerActivity.java", "mission_camera_bridge.c"):
         shutil.copy2(ANDROID / file, hook.parent / file)
     plugins = hook.parent / "qt-android-plugins"
     plugins.mkdir(exist_ok=True)
@@ -145,7 +145,8 @@ def main() -> None:
         source = Path(temporary) / "src"
         stage_app(source)
         subprocess.run(command, cwd=source, check=True)
-        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve())
+        configure_buildozer(source / "buildozer.spec", args.wheel_pyside.resolve(),
+                             prepared_sdk=args.sdk_path is not None)
         buildozer = shutil.which("buildozer")
         if buildozer is None:
             raise RuntimeError("Buildozer was not installed in the active environment.")
@@ -159,10 +160,11 @@ def main() -> None:
                 raise RuntimeError("The APK is incomplete.")
             if not TLS_APK_FILES.issubset(bundle.namelist()):
                 raise RuntimeError("The APK is missing the Android TLS backend or OpenSSL libraries.")
-            if CAMERA_BRIDGE not in bundle.namelist() or not any(
-                CAMERA_ACTIVITY in bundle.read(name) for name in bundle.namelist() if name.endswith(".dex")
-            ):
+            dex_files = [bundle.read(name) for name in bundle.namelist() if name.endswith(".dex")]
+            if CAMERA_BRIDGE not in bundle.namelist() or not any(CAMERA_ACTIVITY in dex for dex in dex_files):
                 raise RuntimeError("The APK is missing the native Android camera.")
+            if not all(any(component in dex for dex in dex_files) for component in UPDATE_COMPONENTS):
+                raise RuntimeError("The APK is missing the native Android updater.")
             if any(name.startswith("lib/") and not name.startswith("lib/arm64-v8a/")
                    for name in bundle.namelist() if name.endswith(".so")):
                 raise RuntimeError("The ARM64 APK advertises unsupported native architectures.")

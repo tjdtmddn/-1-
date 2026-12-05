@@ -10,9 +10,6 @@ class TeamMissionStore:
     def __init__(self, path: Path, missions):
         self.path = Path(path)
         self.missions = tuple(missions)
-        if not self.missions:
-            raise ValueError("미션 목록이 비어 있습니다.")
-
         if self.path.exists():
             with self.path.open("r", encoding="utf-8") as file:
                 data = json.load(file)
@@ -138,8 +135,11 @@ class TeamMissionStore:
             raise ValueError("선택한 팀을 찾을 수 없습니다.")
 
         day_key = day.isoformat()
-        day_records = self.records.setdefault(day_key, {})
+        day_records = self.records.get(day_key, {})
         if team_id not in day_records:
+            if not self.missions:
+                return {}
+            self.records[day_key] = day_records
             day_records[team_id] = {
                 "mission": random.choice(self.missions),
                 "completed": False,
@@ -155,6 +155,8 @@ class TeamMissionStore:
 
     def complete(self, team_id: str, day: date):
         record = self.get_daily_mission(team_id, day)
+        if not record:
+            raise ValueError("추첨할 수 있는 활성 팀 미션이 없습니다.")
         was_completed = record["completed"]
         record["completed"] = True
         try:

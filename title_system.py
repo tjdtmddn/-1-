@@ -1,8 +1,10 @@
 from collections import defaultdict
 from datetime import timedelta
+import json
 from uuid import uuid4
 
 from draw_storage import DEFAULT_DB_PATH, open_database
+from sync_protocol import TITLE_FIELDS, title_fingerprint
 
 
 METRIC_LABELS = {
@@ -73,10 +75,14 @@ def list_title_definitions(db_path=DEFAULT_DB_PATH):
     with open_database(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         _ensure_title_tables(connection)
-        rows = connection.execute(
-            "SELECT title_id, name, description, metric, threshold, position "
-            "FROM title_catalog ORDER BY position"
-        ).fetchall()
+        return _title_definitions(connection)
+
+
+def _title_definitions(connection):
+    rows = connection.execute(
+        "SELECT title_id, name, description, metric, threshold, position "
+        "FROM title_catalog ORDER BY position"
+    ).fetchall()
     return [
         {
             "id": title_id,
@@ -194,8 +200,7 @@ def earned_titles(records, definitions=None):
 
     streak = 0
     previous_day = None
-    for record in completed:
-        day = record.draw.date
+    for day in sorted({record.draw.date for record in completed}):
         streak = streak + 1 if previous_day and day == previous_day + timedelta(days=1) else 1
         previous_day = day
         for title in definitions:
@@ -233,22 +238,102 @@ def earned_titles(records, definitions=None):
 def load_selected_title(db_path=DEFAULT_DB_PATH):
     with open_database(db_path) as connection:
         _ensure_settings_table(connection)
-        row = connection.execute(
-            "SELECT setting_value FROM title_settings WHERE setting_key = 'selected_title'"
-        ).fetchone()
-    return row[0] if row else ""
+        return _selected_title(connection)
 
 
 def save_selected_title(title_id, db_path=DEFAULT_DB_PATH):
     with open_database(db_path) as connection:
         _ensure_settings_table(connection)
-        if title_id:
-            connection.execute(
-                "INSERT OR REPLACE INTO title_settings (setting_key, setting_value) "
-                "VALUES ('selected_title', ?)",
-                (title_id,),
+        _set_selected_title(connection, title_id)
+
+
+def _selected_title(connection):
+    row = connection.execute(
+        "SELECT setting_value FROM title_settings WHERE setting_key = 'selected_title'"
+    ).fetchone()
+    return row[0] if row else ""
+
+
+def _set_selected_title(connection, title_id):
+    if title_id:
+        connection.execute(
+            "INSERT OR REPLACE INTO title_settings (setting_key, setting_value) VALUES ('selected_title', ?)",
+            (title_id,),
+        )
+    else:
+        connection.execute("DELETE FROM title_settings WHERE setting_key = 'selected_title'")
+
+
+def _title_sync_state(connection, profile):
+    connection.execute("BEGIN IMMEDIATE")
+    _ensure_title_tables(connection)
+    _ensure_settings_table(connection)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS sync_title_anchors (
+            profile TEXT NOT NULL,
+            field TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            PRIMARY KEY (profile, field)
+        )
+    """)
+    definitions = _title_definitions(connection)
+    for title in definitions:
+        del title["position"]
+    selected = _selected_title(connection)
+    if selected not in {title["id"] for title in definitions}:
+        selected = ""
+    bases = dict(connection.execute(
+        "SELECT field, fingerprint FROM sync_title_anchors WHERE profile = ?", (profile,)
+    ))
+    return {"definitions": definitions, "selected": selected}, bases
+
+
+def prepare_title_sync(profile, db_path=DEFAULT_DB_PATH):
+    with open_database(db_path) as connection:
+        current, bases = _title_sync_state(connection, profile)
+    changed_bases = {field: bases[field] for field in TITLE_FIELDS
+                     if field in bases and title_fingerprint(current[field]) != bases[field]}
+    return current, {**current, "base": changed_bases}
+
+
+def apply_title_sync(profile, sent, remote, db_path=DEFAULT_DB_PATH):
+    with open_database(db_path) as connection:
+        current, bases = _title_sync_state(connection, profile)
+        result = dict(current)
+        anchors = []
+        pending = False
+        conflict = False
+        for field in TITLE_FIELDS:
+            if current[field] != sent[field] and current[field] != remote[field]:
+                pending = True
+                if remote[field] == sent[field]:
+                    anchors.append((profile, field, title_fingerprint(remote[field])))
+                continue
+            anchors.append((profile, field, title_fingerprint(remote[field])))
+            result[field] = remote[field]
+            conflict |= current[field] != remote[field] and bases.get(field) != title_fingerprint(current[field])
+        if conflict:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS sync_title_conflicts (
+                    profile TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    snapshot TEXT NOT NULL,
+                    PRIMARY KEY (profile, fingerprint)
+                )
+            """)
+            connection.execute("INSERT OR IGNORE INTO sync_title_conflicts VALUES (?, ?, ?)",
+                               (profile, title_fingerprint(current), json.dumps(current, ensure_ascii=False)))
+        if result["selected"] not in {title["id"] for title in result["definitions"]}:
+            result["selected"] = ""
+        if result["definitions"] != current["definitions"]:
+            connection.execute("DELETE FROM title_catalog")
+            connection.executemany(
+                "INSERT INTO title_catalog (position, title_id, name, description, metric, threshold) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ((position, title["id"], title["name"], title["description"], title["metric"], title["threshold"])
+                 for position, title in enumerate(result["definitions"], 1)),
             )
-        else:
-            connection.execute(
-                "DELETE FROM title_settings WHERE setting_key = 'selected_title'"
-            )
+        if result["selected"] != current["selected"]:
+            _set_selected_title(connection, result["selected"])
+        connection.executemany("INSERT OR REPLACE INTO sync_title_anchors VALUES (?, ?, ?)", anchors)
+    return result != current, pending

@@ -8,6 +8,18 @@ ColumnLayout {
     objectName: "cameraPreview"
     property string destination: ""
     property bool takingPhoto: false
+    property string selectedCameraId: ""
+    readonly property int cameraIndex: {
+        const inputs = devices.videoInputs
+        let defaultIndex = inputs.length ? 0 : -1
+        for (let index = 0; index < inputs.length; index++) {
+            if (inputs[index].id === selectedCameraId)
+                return index
+            if (inputs[index].id === devices.defaultVideoInput.id)
+                defaultIndex = index
+        }
+        return defaultIndex
+    }
     signal photoSaved(string path)
     signal cameraError(string message)
 
@@ -15,7 +27,8 @@ ColumnLayout {
 
     CaptureSession {
         camera: Camera {
-            cameraDevice: devices.defaultVideoInput
+            cameraDevice: cameraPanel.cameraIndex >= 0
+                ? devices.videoInputs[cameraPanel.cameraIndex] : devices.defaultVideoInput
             active: devices.videoInputs.length > 0
             onErrorOccurred: cameraPanel.cameraError("카메라를 사용할 수 없어요. 다시 시도해 주세요.")
         }
@@ -26,9 +39,28 @@ ColumnLayout {
                 cameraPanel.takingPhoto = false
                 cameraPanel.photoSaved(fileName)
             }
-            onErrorOccurred: cameraPanel.cameraError("사진을 저장할 수 없어요. 다시 시도해 주세요.")
+            onErrorOccurred: {
+                cameraPanel.takingPhoto = false
+                cameraPanel.cameraError("사진을 저장할 수 없어요. 다시 시도해 주세요.")
+            }
         }
         videoOutput: preview
+    }
+
+    ComboBox {
+        objectName: "missionCameraDevice"
+        Layout.fillWidth: true
+        visible: devices.videoInputs.length > 1
+        enabled: !cameraPanel.takingPhoto
+        Accessible.name: "카메라 선택"
+        model: {
+            const names = []
+            for (const device of devices.videoInputs)
+                names.push(device.description)
+            return names
+        }
+        currentIndex: cameraPanel.cameraIndex
+        onActivated: index => cameraPanel.selectedCameraId = devices.videoInputs[index].id
     }
 
     VideoOutput {
@@ -48,7 +80,7 @@ ColumnLayout {
     Button {
         objectName: "captureMissionPhoto"
         Layout.alignment: Qt.AlignHCenter
-        text: cameraPanel.takingPhoto ? "촬영 중" : "촬영하고 인증"
+        text: cameraPanel.takingPhoto ? "촬영 중" : "촬영하고 등록"
         enabled: shot.readyForCapture && cameraPanel.destination.length > 0 && !cameraPanel.takingPhoto
         onClicked: {
             cameraPanel.takingPhoto = true

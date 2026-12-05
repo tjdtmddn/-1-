@@ -8,8 +8,8 @@ from app import MissionController
 class HistorySummaryTests(unittest.TestCase):
     def test_period_summaries_and_navigation(self):
         records = [
-            {"date": "2025-01-05", "completed": True},
-            {"date": "2025-01-15", "completed": False},
+            {"date": "2025-01-05", "completed": True, "missionType": "personal"},
+            {"date": "2025-01-05", "completed": False, "missionType": "team"},
             {"date": "2025-02-02", "completed": True},
             {"date": "2026-01-01", "completed": False},
         ]
@@ -18,6 +18,7 @@ class HistorySummaryTests(unittest.TestCase):
         controller._month = date(2025, 1, 1)
         controller._records = records
 
+        self.assertEqual([row["missionType"] for row in controller.monthRecords], ["personal", "team"])
         self.assertEqual(controller.monthSummary, {
             "total": 2, "completed": 1, "completionRate": 50,
         })

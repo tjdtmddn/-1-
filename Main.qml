@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -26,13 +25,11 @@ ApplicationWindow {
     readonly property string uiFont: mobile ? "sans-serif" : "Malgun Gothic"
     property string selectedDifficulty: ""
     property string calendarSelection: ""
-property bool showUpdateBanner: false
-    property bool updateLinkError: false
+    property bool showUpdateBanner: false
     property bool yearlyHistory: false
     property string catalogScopeFilter: "all"
     readonly property var visibleCatalog: catalogScopeFilter === "all"
-        ? controller.catalog
-        : controller.catalog.filter(entry => entry.missionType === catalogScopeFilter)
+        ? visibleMissions : visibleMissions.filter(entry => entry.missionType === catalogScopeFilter)
     readonly property var visibleHistoryRecords: yearlyHistory ? controller.yearRecords : controller.monthRecords
     readonly property string drawDifficulty: controller.availableDifficulties.includes(selectedDifficulty)
         ? selectedDifficulty : (controller.availableDifficulties[0] || "")
@@ -248,99 +245,6 @@ property bool showUpdateBanner: false
     }
 
     Dialog {
-        id: proofDialog
-        objectName: "proofDialog"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(405, window.width - 38)
-        modal: true
-        title: "사진으로 미션 인증"
-        onOpened: proofCamera.start()
-        onClosed: proofCamera.stop()
-
-        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
-        contentItem: ColumnLayout {
-            spacing: 9
-            InkText {
-                Layout.fillWidth: true
-                text: "사진은 OpenAI로 전송되어 미션 수행 증거를 판별합니다. 사진만으로 완료 여부를 확인하기 어려우면 완료되지 않습니다."
-                wrapMode: Text.Wrap
-                color: window.muted
-            }
-            VideoOutput {
-                id: cameraPreview
-                Layout.fillWidth: true
-                Layout.preferredHeight: 190
-                fillMode: VideoOutput.PreserveAspectFit
-            }
-            InkText {
-                id: cameraError
-                Layout.fillWidth: true
-                visible: text.length > 0
-                text: ""
-                wrapMode: Text.Wrap
-                color: window.rose
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                PaperButton {
-                    Layout.fillWidth: true
-                    text: "카메라 촬영"
-                    enabled: proofImageCapture.readyForCapture && !controller.verifying
-                    onClicked: proofImageCapture.captureToFile(controller.newCapturePath())
-                }
-                PaperButton {
-                    Layout.fillWidth: true
-                    fill: window.lilac
-                    textColor: window.ink
-                    text: "이미지 선택"
-                    enabled: !controller.verifying
-                    onClicked: {
-                        proofDialog.close()
-                        proofFileDialog.open()
-                    }
-                }
-            }
-            PaperButton {
-                Layout.alignment: Qt.AlignRight
-                fill: window.lilac
-                textColor: window.ink
-                text: "취소"
-                onClicked: proofDialog.close()
-            }
-        }
-
-        CaptureSession {
-            camera: Camera {
-                id: proofCamera
-                onErrorOccurred: function(error, errorString) {
-                    cameraError.text = errorString
-                }
-            }
-            imageCapture: ImageCapture {
-                id: proofImageCapture
-                onImageSaved: function(id, fileName) {
-                    proofDialog.close()
-                    controller.verifyCapturedImage(fileName)
-                }
-                onErrorOccurred: function(id, error, errorString) {
-                    cameraError.text = errorString
-                }
-            }
-            videoOutput: cameraPreview
-        }
-    }
-
-    FileDialog {
-        id: proofFileDialog
-        objectName: "proofFileDialog"
-        title: "인증할 이미지 선택"
-        fileMode: FileDialog.OpenFile
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp)"]
-        onAccepted: controller.verifyImage(selectedFile.toString())
-    }
-
-    Dialog {
         id: missionEditor
         objectName: "missionEditor"
         parent: Overlay.overlay
@@ -491,13 +395,13 @@ property bool showUpdateBanner: false
     }
 
     Dialog {
-id: animationSettings
+        id: animationSettings
         objectName: "animationSettings"
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(360, window.width - 38)
         modal: true
-        title: window.mobile ? "설정" : "추첨 모션 설정"
+        title: "설정"
         background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
         contentItem: ColumnLayout {
             spacing: 8
@@ -519,7 +423,7 @@ id: animationSettings
                 }
             }
             ColumnLayout {
-                visible: window.mobile
+                visible: controller.updater.enabled
                 Layout.fillWidth: true
                 spacing: 6
                 InkText {
@@ -533,23 +437,13 @@ id: animationSettings
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: window.muted
-                    text: {
-                        switch (controller.updater.state) {
-                        case "checking": return "업데이트를 확인하고 있어요."
-                        case "current": return "최신 버전입니다."
-                        case "available": return controller.updater.availableVersion + " 버전을 받을 수 있어요."
-                        case "unpublished": return "아직 공개된 안드로이드 업데이트가 없어요."
-                        case "error": return "업데이트를 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요."
-                        default: return ""
-                        }
-                    }
+                    text: controller.updater.message
                 }
-                InkText {
-                    visible: window.updateLinkError
+                ProgressBar {
                     Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: window.rose
-                    text: "다운로드 링크를 열지 못했어요."
+                    visible: controller.updater.state === "downloading"
+                    to: 100
+                    value: controller.updater.progress
                 }
                 Flow {
                     Layout.fillWidth: true
@@ -560,32 +454,31 @@ id: animationSettings
                         text: "업데이트 확인"
                         fill: window.lilac
                         textColor: window.ink
-                        enabled: controller.updater.state !== "checking"
+                        enabled: !controller.updater.busy
                         onClicked: controller.updater.check()
                     }
                     PaperButton {
                         objectName: "downloadAndroidUpdate"
-                        visible: !!controller.updater.availableVersion
-                        text: "APK 받기"
-                        onClicked: {
-                            window.updateLinkError = false
-                            controller.updater.openDownload()
-                        }
-                    }
-                    PaperButton {
-                        objectName: "openAndroidReleases"
-                        visible: controller.updater.state === "error"
-                        text: "GitHub 릴리즈"
-                        onClicked: {
-                            window.updateLinkError = false
-                            controller.updater.openReleases()
-
-                        }
+                        visible: !!controller.updater.availableVersion && !controller.updater.busy
+                        text: controller.updater.state === "ready" ? "설치 화면 열기" : "업데이트"
+                        onClicked: controller.updater.update()
                     }
                 }
             }
             PaperButton {
-objectName: "closeAnimationSettings"
+                objectName: "openHistorySync"
+                visible: controller.historySync.available
+                Layout.fillWidth: true
+                text: "Wi-Fi 동기화"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: {
+                    animationSettings.close()
+                    historySyncDialog.open()
+                }
+            }
+            PaperButton {
+                objectName: "closeAnimationSettings"
                 Layout.alignment: Qt.AlignRight
                 text: "닫기"
                 onClicked: animationSettings.close()
@@ -593,7 +486,108 @@ objectName: "closeAnimationSettings"
         }
     }
 
-Connections {
+    Dialog {
+        id: historySyncDialog
+        objectName: "historySyncDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(405, window.width - 28)
+        modal: true
+        title: "Wi-Fi 동기화"
+        onClosed: historySyncCode.clear()
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+
+        contentItem: ColumnLayout {
+            spacing: 8
+            InkText {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "두 기기를 같은 Wi-Fi에 연결하세요. 한쪽에서 공유를 열고 다른 쪽에 연결 정보를 입력하세요."
+            }
+            PaperButton {
+                objectName: "openLanHost"
+                visible: !controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "이 기기에서 공유 열기"
+                enabled: !controller.historySync.busy
+                onClicked: controller.historySync.startHosting()
+            }
+            TextField {
+                objectName: "lanPairingInfo"
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                readOnly: true
+                selectByMouse: true
+                text: controller.historySync.pairingInfo
+                Accessible.name: "Wi-Fi 연결 정보"
+            }
+            PaperButton {
+                objectName: "copyLanPairing"
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "내 기기용 연결 정보 복사"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: controller.historySync.copyPairing()
+            }
+            PaperButton {
+                visible: !!controller.historySync.pairingInfo
+                Layout.fillWidth: true
+                text: "팀원용 연결 정보 생성 및 복사"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: controller.historySync.copyMemberPairing()
+            }
+            TextField {
+                id: historySyncCode
+                objectName: "historySyncCode"
+                visible: !controller.historySync.pairingInfo
+                enabled: !controller.historySync.busy
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                placeholderText: "다른 기기에서 복사한 Wi-Fi 연결 정보"
+                Accessible.name: "다른 기기에서 복사한 Wi-Fi 연결 정보"
+            }
+            InkText {
+                objectName: "historySyncStatus"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                wrapMode: Text.Wrap
+                text: controller.historySync.message
+            }
+            PaperButton {
+                objectName: "startHistorySync"
+                Layout.fillWidth: true
+                text: historySyncCode.text.trim().length > 0 ? "연결 및 동기화" : "지금 동기화"
+                enabled: !controller.historySync.busy
+                    && (controller.historySync.connected || historySyncCode.text.trim().length > 0)
+                onClicked: {
+                    if (historySyncCode.text.trim().length > 0) {
+                        controller.historySync.connectCode(historySyncCode.text)
+                        historySyncCode.clear()
+                    } else {
+                        controller.historySync.syncNow()
+                    }
+                }
+            }
+            PaperButton {
+                visible: !!controller.historySync.pairingInfo || controller.historySync.connected || controller.historySync.busy
+                Layout.fillWidth: true
+                text: controller.historySync.pairingInfo ? "이 기기의 공유 닫기" : "연결 해제"
+                fill: window.lilac
+                textColor: window.ink
+                onClicked: {
+                    if (controller.historySync.pairingInfo)
+                        controller.historySync.stopHosting()
+                    else
+                        controller.historySync.disconnectPeer()
+                }
+            }
+        }
+    }
+
+    Connections {
         target: controller
         function onChanged() {
             if (drawMotion && drawMotion.active && !controller.daily.missionId)
@@ -610,6 +604,54 @@ Connections {
         cardColor: window.card
         borderColor: window.edge
         ink: window.ink
+    }
+
+    Dialog {
+        id: rerollDialog
+        objectName: "rerollDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(360, window.width - 38)
+        modal: true
+        title: "오늘의 미션 다시 뽑기"
+        onOpened: rerollDifficulty.currentIndex = Math.max(0,
+            controller.availableDifficulties.indexOf(controller.daily.difficulty))
+
+        background: Rectangle { color: window.card; radius: 12; border.color: window.edge }
+        contentItem: ColumnLayout {
+            ComboBox {
+                id: rerollDifficulty
+                Layout.fillWidth: true
+                model: controller.availableDifficulties
+                Accessible.name: "다시 뽑을 난이도"
+            }
+            InkText {
+                Layout.fillWidth: true
+                text: controller.error
+                visible: text.length > 0
+                wrapMode: Text.Wrap
+                color: window.rose
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                PaperButton {
+                    text: "취소"
+                    fill: window.lilac
+                    textColor: window.ink
+                    onClicked: rerollDialog.close()
+                }
+                PaperButton {
+                    text: "다시 뽑기"
+                    enabled: !!rerollDifficulty.currentText && !controller.photoVerifier.busy
+                    onClicked: {
+                        if (controller.rerollToday(rerollDifficulty.currentText)) {
+                            rerollDialog.close()
+                            drawMotion.start(controller.animationMode)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Dialog {
@@ -727,12 +769,11 @@ Connections {
     Connections {
         target: controller.updater
         function onUpdateAvailable() { window.showUpdateBanner = true }
-        function onDownloadFailed() { window.updateLinkError = true }
     }
 
     Timer {
         interval: 900
-        running: window.mobile
+        running: controller.updater.enabled
         repeat: false
         onTriggered: controller.updater.check()
     }
@@ -874,7 +915,7 @@ Connections {
 
         TabBar {
             id: tabs
-objectName: "mainTabs"
+            objectName: "mainTabs"
             visible: !window.mobile
             Layout.fillWidth: true
             Layout.leftMargin: 21
@@ -882,7 +923,7 @@ objectName: "mainTabs"
             Layout.topMargin: 8
             spacing: 5
             background: Item {}
-onCurrentIndexChanged: controller.refresh()
+            onCurrentIndexChanged: controller.refresh()
 
             Repeater {
                 model: ["오늘의 미션", "미션 목록", "기록", "팀"]
@@ -927,7 +968,9 @@ onCurrentIndexChanged: controller.refresh()
 
         Rectangle {
             objectName: "androidUpdateBanner"
-            visible: window.mobile && window.showUpdateBanner && !!controller.updater.availableVersion
+            visible: controller.updater.enabled && !!controller.updater.availableVersion
+                && (window.showUpdateBanner || controller.updater.state === "downloading"
+                    || controller.updater.state === "preparing" || controller.updater.state === "installing")
             Layout.fillWidth: true
             Layout.leftMargin: window.bodyGutter + window.railWidth
             Layout.rightMargin: window.bodyGutter
@@ -943,13 +986,19 @@ onCurrentIndexChanged: controller.refresh()
                 spacing: 2
                 InkText {
                     Layout.fillWidth: true
-                    text: window.updateLinkError ? "다운로드 링크를 열지 못했어요."
-                                                : controller.updater.availableVersion + " 버전이 나왔어요."
+                    text: controller.updater.message
                     wrapMode: Text.Wrap
                     font.bold: true
                 }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: controller.updater.state === "downloading"
+                    to: 100
+                    value: controller.updater.progress
+                }
                 RowLayout {
                     Layout.alignment: Qt.AlignRight
+                    visible: !controller.updater.busy
                     PaperButton {
                         text: "나중에"
                         fill: "transparent"
@@ -958,11 +1007,8 @@ onCurrentIndexChanged: controller.refresh()
                     }
                     PaperButton {
                         objectName: "bannerDownloadUpdate"
-                        text: "APK 받기"
-                        onClicked: {
-                            window.updateLinkError = false
-                            controller.updater.openDownload()
-                        }
+                        text: controller.updater.state === "ready" ? "설치 화면 열기" : "업데이트"
+                        onClicked: controller.updater.update()
                     }
                 }
             }
@@ -989,7 +1035,7 @@ onCurrentIndexChanged: controller.refresh()
                     spacing: 10
 
                     PaperHeading {
-Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: drawMotion.active ? "미션 추첨" : controller.daily.missionId
                             ? "오늘의 " + controller.daily.missionTypeLabel
                             : controller.missionTypeLabel + " 난이도 선택"
@@ -1206,7 +1252,7 @@ Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         PaperButton {
                             objectName: "completeButton"
                             Layout.alignment: Qt.AlignHCenter
-text: controller.daily.completed ? "완료됨" : "카메라로 인증"
+                            text: controller.daily.completed ? "완료됨" : "인증샷 등록"
                             enabled: !controller.daily.completed
                             onClicked: photoProof.open()
                         }
@@ -1214,22 +1260,22 @@ text: controller.daily.completed ? "완료됨" : "카메라로 인증"
                         PaperButton {
                             objectName: "rerollButton"
                             Layout.alignment: Qt.AlignHCenter
-                            visible: controller.adminUnlocked
+                            visible: controller.adminUnlocked && !controller.daily.completed
                             implicitHeight: 37
                             font.pixelSize: 13
                             text: "난이도 선택 후 다시 뽑기"
                             fill: window.lilac
                             textColor: window.ink
-                            enabled: !controller.verifying
+                            enabled: !controller.photoVerifier.busy
                             onClicked: rerollDialog.open()
                         }
 
                         InkText {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.fillWidth: true
-                            visible: controller.daily.completed || controller.verificationMessage.length > 0
-                            text: controller.daily.completed ? "완료 도장이 찍혔어요!" : controller.verificationMessage
-                            color: controller.verifying ? window.muted
+                            visible: controller.daily.completed || controller.photoStatus.length > 0
+                            text: controller.daily.completed ? "완료 도장이 찍혔어요!" : controller.photoStatus
+                            color: controller.photoVerifier.busy ? window.muted
                                 : controller.daily.completed ? window.plum : window.rose
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -1244,7 +1290,7 @@ text: controller.daily.completed ? "완료됨" : "카메라로 인증"
                     width: parent.width
                     spacing: 9
                     PaperHeading {
-Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: "미션 목록"
                     }
                     Flow {
@@ -1317,13 +1363,13 @@ Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         onClicked: pinDialog.openForCatalog()
                     }
                     InkText {
-visible: window.visibleCatalog.length === 0
+                        visible: window.visibleCatalog.length === 0
                         Layout.alignment: Qt.AlignHCenter
                         text: "이 종류에 등록된 미션이 없어요."
                         color: window.muted
                     }
                     Repeater {
-model: window.visibleCatalog
+                        model: window.visibleCatalog
                         delegate: Rectangle {
                             id: entry
                             required property var modelData
@@ -1348,7 +1394,7 @@ model: window.visibleCatalog
                                         font.bold: true
                                     }
                                     InkText {
-text: entry.modelData.missionTypeLabel + " · "
+                                    text: entry.modelData.missionTypeLabel + " · "
                                             + entry.modelData.difficulty
                                             + (entry.modelData.active ? " · 활성" : " · 비활성")
                                         color: entry.modelData.active ? window.plum : window.muted
@@ -1385,7 +1431,7 @@ text: entry.modelData.missionTypeLabel + " · "
                     width: parent.width
                     spacing: 10
                     PaperHeading {
-Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
+                        Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: "미션 기록"
                     }
 
@@ -1552,7 +1598,7 @@ Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                                     textColor: window.ink
                                     Accessible.name: "이전 달"
                                     onClicked: {
-controller.changeMonth(-1)
+                                        controller.changeMonth(-1)
                                         window.calendarSelection = ""
                                         recordList.currentIndex = -1
                                     }
@@ -1572,7 +1618,7 @@ controller.changeMonth(-1)
                                     textColor: window.ink
                                     Accessible.name: "다음 달"
                                     onClicked: {
-controller.changeMonth(1)
+                                        controller.changeMonth(1)
                                         window.calendarSelection = ""
                                         recordList.currentIndex = -1
                                     }
@@ -1637,18 +1683,13 @@ controller.changeMonth(1)
 
                     InkText {
                         Layout.alignment: Qt.AlignHCenter
-text: "완료 " + controller.monthCompleted + " / 전체 " + controller.monthRecords.length
-                        color: window.plum
-                    }
-
-                    InkText {
-                        Layout.alignment: Qt.AlignHCenter
                         visible: window.visibleHistoryRecords.length === 0 && !window.calendarSelection
                         text: "선택한 기간에 기록이 없어요."
                         color: window.muted
                     }
 
-                    RowLayout {
+                    GridLayout {
+                        id: historyGrid
                         visible: window.visibleHistoryRecords.length > 0 || !!window.calendarSelection
                         Layout.fillWidth: true
                         columns: window.mobile && width < 410 ? 1 : 2
@@ -1657,20 +1698,21 @@ text: "완료 " + controller.monthCompleted + " / 전체 " + controller.monthRec
                         ListView {
                             id: recordList
                             objectName: "recordList"
-                            visible: controller.monthRecords.length > 0
+                            visible: window.visibleHistoryRecords.length > 0
                             Layout.fillWidth: historyGrid.columns === 1
-                            Layout.preferredWidth: 146
+                            Layout.preferredWidth: 166
                             Layout.preferredHeight: window.mobile ? Math.min(142, count * 49 - 3) : 108
                             clip: true
                             spacing: 3
-model: window.visibleHistoryRecords
+                            model: window.visibleHistoryRecords
                             delegate: PaperButton {
                                 required property var modelData
                                 required property int index
                                 width: ListView.view.width
                                 implicitHeight: window.mobile ? 46 : 32
                                 font.pixelSize: window.mobile ? 13 : 11
-                                text: modelData.date + (modelData.completed ? "  완료" : "  미완료")
+                                text: modelData.date + " · " + modelData.missionTypeLabel
+                                      + (modelData.completed ? " ✓" : "")
                                 fill: recordList.currentIndex === index ? window.plum : window.lilac
                                 textColor: recordList.currentIndex === index ? "white" : window.ink
                                 onClicked: {
@@ -1682,11 +1724,11 @@ model: window.visibleHistoryRecords
                         }
                         Rectangle {
                             id: recordDetail
-                            readonly property var entry: window.calendarSelection
-? controller.records.find(record => record.date === window.calendarSelection)
-                                : window.visibleHistoryRecords[recordList.currentIndex] || window.visibleHistoryRecords[0]
+                            readonly property var entry: recordList.currentIndex >= 0
+                                ? window.visibleHistoryRecords[recordList.currentIndex]
+                                : window.calendarSelection ? null : window.visibleHistoryRecords[0]
                             Layout.fillWidth: true
-                            Layout.minimumHeight: window.mobile ? Math.max(108, recordCopy.implicitHeight + 24) : 108
+                            Layout.minimumHeight: Math.max(108, recordCopy.implicitHeight + 24)
                             radius: window.mobile ? 16 : 9
                             color: window.card
                             border.color: window.edge
@@ -1718,6 +1760,17 @@ model: window.visibleHistoryRecords
                                     color: window.plum
                                     font.pixelSize: 12
                                 }
+                                Image {
+                                    objectName: "recordProofImage"
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: visible ? 145 : 0
+                                    visible: status === Image.Ready
+                                    source: recordDetail.entry && recordDetail.entry.completed
+                                        ? controller.proofImage(recordDetail.entry.date, recordDetail.entry.missionType) : ""
+                                    sourceSize: Qt.size(500, 500)
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                }
                             }
                         }
                     }
@@ -1728,6 +1781,21 @@ model: window.visibleHistoryRecords
                 objectName: "teamPage"
                 readonly property QtObject team: controller.team
                 readonly property var state: team.state
+                Timer {
+                    interval: 20000
+                    repeat: true
+                    running: tabs.currentIndex === 3 && teamPage.team.online
+                    onTriggered: teamPage.team.refresh()
+                }
+                Connections {
+                    target: teamPage.team
+                    function onOperationCompleted(action) {
+                        if (action === "create")
+                            teamName.clear()
+                        if (action === "join")
+                            inviteInput.clear()
+                    }
+                }
                 ColumnLayout {
                     width: parent.width
                     spacing: 9
@@ -1740,7 +1808,19 @@ model: window.visibleHistoryRecords
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: window.muted
-                        text: "초대 코드와 팀 기록은 이 기기에 저장돼요."
+                        text: teamPage.team.online
+                            ? "공용 팀의 초대 코드를 팀원에게 전달하세요."
+                            : "같은 Wi-Fi에 있는 팀원과 함께하려면 설정에서 Wi-Fi 동기화를 연결하세요."
+                    }
+                    TextField {
+                        id: memberName
+                        objectName: "teamMemberName"
+                        visible: teamPage.team.online
+                        enabled: !teamPage.team.busy
+                        Layout.fillWidth: true
+                        placeholderText: "팀에서 사용할 이름"
+                        maximumLength: 24
+                        Accessible.name: placeholderText
                     }
                     RowLayout {
                         Layout.fillWidth: true
@@ -1751,14 +1831,16 @@ model: window.visibleHistoryRecords
                             placeholderText: "팀 이름"
                             maximumLength: 40
                             Accessible.name: placeholderText
-                            onAccepted: createTeam.clicked()
+                            onAccepted: if (createTeam.enabled) createTeam.clicked()
                         }
                         PaperButton {
                             id: createTeam
                             objectName: "createTeam"
                             text: "만들기"
+                            enabled: !teamPage.team.busy && !!teamName.text.trim()
+                                && (!teamPage.team.online || !!memberName.text.trim())
                             onClicked: {
-                                if (teamPage.team.create(teamName.text))
+                                if (teamPage.team.create(teamName.text, memberName.text) && !teamPage.team.online)
                                     teamName.clear()
                             }
                         }
@@ -1772,14 +1854,16 @@ model: window.visibleHistoryRecords
                             placeholderText: "초대 코드"
                             maximumLength: 32
                             Accessible.name: placeholderText
-                            onAccepted: joinTeam.clicked()
+                            onAccepted: if (joinTeam.enabled) joinTeam.clicked()
                         }
                         PaperButton {
                             id: joinTeam
                             objectName: "joinTeam"
                             text: "합류"
+                            enabled: !teamPage.team.busy && !!inviteInput.text.trim()
+                                && (!teamPage.team.online || !!memberName.text.trim())
                             onClicked: {
-                                if (teamPage.team.join(inviteInput.text))
+                                if (teamPage.team.join(inviteInput.text, memberName.text) && !teamPage.team.online)
                                     inviteInput.clear()
                             }
                         }
@@ -1791,11 +1875,18 @@ model: window.visibleHistoryRecords
                         text: teamPage.team.error
                         color: window.rose
                     }
+                    InkText {
+                        Layout.fillWidth: true
+                        visible: teamPage.team.busy
+                        text: "공용 팀을 확인하고 있어요."
+                        color: window.muted
+                    }
                     ComboBox {
                         id: teamPicker
                         objectName: "teamPicker"
                         Layout.fillWidth: true
                         visible: count > 0
+                        enabled: !teamPage.team.busy
                         model: teamPage.state.teams || []
                         textRole: "name"
                         valueRole: "teamId"
@@ -1824,19 +1915,32 @@ model: window.visibleHistoryRecords
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             font.bold: true
-                            text: teamPage.state.mission || ""
+                            text: teamPage.state.mission || "추첨할 수 있는 활성 팀 미션이 없어요."
                         }
                         PaperButton {
                             objectName: "completeTeam"
                             Layout.fillWidth: true
                             text: teamPage.state.completed ? "완료했어요" : "팀 미션 완료"
-                            enabled: !!teamPage.state.mission && !teamPage.state.completed
+                            enabled: !teamPage.team.busy && !!teamPage.state.mission && !teamPage.state.completed
                             onClicked: teamPage.team.complete()
+                        }
+                        Repeater {
+                            model: teamPage.state.memberStatuses || []
+                            delegate: InkText {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: modelData.completed ? window.plum : window.muted
+                                text: modelData.name + (modelData.self ? " (나)" : "") + " · "
+                                    + (modelData.completed ? "완료" : "진행 중")
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true
                             PaperButton {
                                 text: "‹"
+                                enabled: !teamPage.team.busy
                                 Accessible.name: "팀 기록 이전 달"
                                 onClicked: teamPage.team.changeMonth(-1)
                             }
@@ -1847,6 +1951,7 @@ model: window.visibleHistoryRecords
                             }
                             PaperButton {
                                 text: "›"
+                                enabled: !teamPage.team.busy
                                 Accessible.name: "팀 기록 다음 달"
                                 onClicked: teamPage.team.changeMonth(1)
                             }
