@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/android-release-0.1.15
+      - codex/team-cloud-0.1.16
   workflow_dispatch:
 
 permissions:

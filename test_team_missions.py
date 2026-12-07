@@ -71,6 +71,5 @@ class TeamMissionStoreTests(unittest.TestCase):
         self.assertNotIn("members", team)
         self.assertEqual(loaded_store.join_team(team["invite_code"]), team_id)
 
-
 if __name__ == "__main__":
     unittest.main()

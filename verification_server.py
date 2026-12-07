@@ -21,6 +21,8 @@ from team_sync_store import SharedTeamStore, TeamActionError
 
 
 MAX_BODY = 3 * 1024 * 1024
+MAX_TEAM_BODY = 3 * 1024 * 1024
+TEAM_MEMBER_ID = re.compile(r"[0-9a-f]{32}\Z")
 RESULTS = {"completed", "uncertain", "not_completed"}
 SLOTS = BoundedSemaphore(3)
 SYNC_SLOTS = BoundedSemaphore(3)
@@ -131,7 +133,40 @@ class VerificationHandler(BaseHTTPRequestHandler):
         else:
             self.reply(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 
+    def online_team_request(self):
+        storage = getattr(self.server, "sync_storage", None)
+        shared_teams = getattr(self.server, "shared_teams", None)
+        if storage is None or shared_teams is None:
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Online teams are unavailable."})
+            return
+        member_id = self.headers.get("X-Team-Member", "")
+        if not TEAM_MEMBER_ID.fullmatch(member_id):
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": "Invalid team member."})
+            return
+        if not SYNC_SLOTS.acquire(blocking=False):
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Team service is busy."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_TEAM_BODY:
+                raise ValueError("Invalid team request length.")
+            payload = json.loads(self.rfile.read(length))
+            result = shared_teams.perform(member_id, payload)
+        except TeamActionError as error:
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except (ValueError, UnicodeError, RecursionError):
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": "Invalid team request."})
+        except (OSError, sqlite3.Error):
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Online team storage is unavailable."})
+        else:
+            self.reply(HTTPStatus.OK, result)
+        finally:
+            SYNC_SLOTS.release()
+
     def do_POST(self):
+        if self.path == "/teams":
+            self.online_team_request()
+            return
         if self.path in (SYNC_PATH, TEAM_PATH):
             self.sync_history(team_request=self.path == TEAM_PATH)
             return
@@ -222,10 +257,11 @@ def _configured_sync(preview):
     if not database_url and not raw_profiles:
         return None, {}
     try:
-        definitions = json.loads(raw_profiles) if raw_profiles else None
+        definitions = json.loads(raw_profiles) if raw_profiles else {}
         if (not database_url.startswith(("postgresql://", "postgres://")) or not isinstance(definitions, dict)
-                or not definitions or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) or not valid_code(code)
-                                          for name, code in definitions.items())
+                or (raw_profiles and not definitions)
+                or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) or not valid_code(code)
+                       for name, code in definitions.items())
                 or len(set(definitions.values())) != len(definitions)):
             raise ValueError
     except ValueError:
@@ -251,7 +287,7 @@ def main():
     except (OSError, ValueError, ImportError, sqlite3.Error):
         if preview:
             raise
-        print("History sync is disabled. Check the PostgreSQL connection and sync profile settings.")
+        print("History sync and online teams are disabled. Check the PostgreSQL connection and sync profile settings.")
         storage, profiles, shared_teams = None, {}, None
     with ThreadingHTTPServer((host, port), VerificationHandler) as server:
         server.access_token = access_token

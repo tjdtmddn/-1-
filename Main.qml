@@ -1780,7 +1780,7 @@ ApplicationWindow {
                 id: teamPage
                 objectName: "teamPage"
                 readonly property QtObject team: controller.team
-                readonly property var state: team.state
+                readonly property var teamState: team.state
                 Timer {
                     interval: 20000
                     repeat: true
@@ -1792,7 +1792,7 @@ ApplicationWindow {
                     function onOperationCompleted(action) {
                         if (action === "create")
                             teamName.clear()
-                        if (action === "join")
+                        else if (action === "join")
                             inviteInput.clear()
                     }
                 }
@@ -1804,13 +1804,30 @@ ApplicationWindow {
                         Layout.alignment: window.mobile ? Qt.AlignLeft : Qt.AlignHCenter
                         title: "팀 미션"
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        PaperButton {
+                            Layout.fillWidth: true
+                            text: teamPage.team.cloudMode ? "✓ 인터넷 팀" : "인터넷 팀"
+                            enabled: !teamPage.team.busy
+                            onClicked: teamPage.team.setCloudMode(true)
+                        }
+                        PaperButton {
+                            Layout.fillWidth: true
+                            text: !teamPage.team.cloudMode ? "✓ Wi-Fi/기기 팀" : "Wi-Fi/기기 팀"
+                            enabled: !teamPage.team.busy
+                            onClicked: teamPage.team.setCloudMode(false)
+                        }
+                    }
                     InkText {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: window.muted
-                        text: teamPage.team.online
-                            ? "공용 팀의 초대 코드를 팀원에게 전달하세요."
-                            : "같은 Wi-Fi에 있는 팀원과 함께하려면 설정에서 Wi-Fi 동기화를 연결하세요."
+                        text: teamPage.team.cloudMode
+                            ? "인터넷 팀은 여러 기기에서 동기화됩니다. 이전한 기존 팀은 새 초대 코드를 공유하세요."
+                            : teamPage.team.online
+                                ? "같은 Wi-Fi 동기화 공유 기기의 팀과 연결되어 있습니다."
+                                : "기기 안에 저장되는 팀입니다. 같은 Wi-Fi 팀은 설정에서 동기화를 연결하세요."
                     }
                     TextField {
                         id: memberName
@@ -1830,6 +1847,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             placeholderText: "팀 이름"
                             maximumLength: 40
+                            enabled: !teamPage.team.busy
                             Accessible.name: placeholderText
                             onAccepted: if (createTeam.enabled) createTeam.clicked()
                         }
@@ -1853,6 +1871,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             placeholderText: "초대 코드"
                             maximumLength: 32
+                            enabled: !teamPage.team.busy
                             Accessible.name: placeholderText
                             onAccepted: if (joinTeam.enabled) joinTeam.clicked()
                         }
@@ -1870,16 +1889,16 @@ ApplicationWindow {
                     }
                     InkText {
                         Layout.fillWidth: true
+                        visible: teamPage.team.busy
+                        text: "팀 정보를 동기화하고 있어요."
+                        color: window.muted
+                    }
+                    InkText {
+                        Layout.fillWidth: true
                         visible: !!text
                         wrapMode: Text.Wrap
                         text: teamPage.team.error
                         color: window.rose
-                    }
-                    InkText {
-                        Layout.fillWidth: true
-                        visible: teamPage.team.busy
-                        text: "공용 팀을 확인하고 있어요."
-                        color: window.muted
                     }
                     ComboBox {
                         id: teamPicker
@@ -1887,24 +1906,24 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         visible: count > 0
                         enabled: !teamPage.team.busy
-                        model: teamPage.state.teams || []
+                        model: teamPage.teamState.teams || []
                         textRole: "name"
                         valueRole: "teamId"
-                        currentIndex: model.findIndex(team => team.teamId === teamPage.state.selected)
+                        currentIndex: model.findIndex(team => team.teamId === teamPage.teamState.selected)
                         Accessible.name: "팀 선택"
                         onActivated: teamPage.team.select(currentValue)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: !!teamPage.state.selected
+                        visible: !!teamPage.teamState.selected
                         spacing: 8
                         RowLayout {
                             Layout.fillWidth: true
                             InkText {
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                text: teamPage.state.inviteCode
-                                    ? "초대 코드 " + teamPage.state.inviteCode + " · " + teamPage.state.memberCount + "명" : ""
+                                text: teamPage.teamState.inviteCode
+                                    ? "초대 코드 " + teamPage.teamState.inviteCode + " · " + teamPage.teamState.memberCount + "명" : ""
                             }
                             PaperButton {
                                 text: "코드 복사"
@@ -1915,17 +1934,17 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             font.bold: true
-                            text: teamPage.state.mission || "추첨할 수 있는 활성 팀 미션이 없어요."
+                            text: teamPage.teamState.mission || "추첨할 수 있는 활성 팀 미션이 없어요."
                         }
                         PaperButton {
                             objectName: "completeTeam"
                             Layout.fillWidth: true
-                            text: teamPage.state.completed ? "완료했어요" : "팀 미션 완료"
-                            enabled: !teamPage.team.busy && !!teamPage.state.mission && !teamPage.state.completed
+                            text: teamPage.teamState.completed ? "완료했어요" : "팀 미션 완료"
+                            enabled: !teamPage.team.busy && !!teamPage.teamState.mission && !teamPage.teamState.completed
                             onClicked: teamPage.team.complete()
                         }
                         Repeater {
-                            model: teamPage.state.memberStatuses || []
+                            model: teamPage.teamState.memberStatuses || []
                             delegate: InkText {
                                 required property var modelData
                                 Layout.fillWidth: true
@@ -1947,7 +1966,7 @@ ApplicationWindow {
                             InkText {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
-                                text: teamPage.state.monthTitle || ""
+                                text: teamPage.teamState.monthTitle || ""
                             }
                             PaperButton {
                                 text: "›"
@@ -1958,11 +1977,11 @@ ApplicationWindow {
                         }
                         InkText {
                             Layout.fillWidth: true
-                            text: "완료 " + (teamPage.state.completedCount || 0) + " / 전체 " + teamRecords.count
+                            text: "완료 " + (teamPage.teamState.completedCount || 0) + " / 전체 " + teamRecords.count
                         }
                         Repeater {
                             id: teamRecords
-                            model: teamPage.state.monthly || []
+                            model: teamPage.teamState.monthly || []
                             delegate: InkText {
                                 required property var modelData
                                 Layout.fillWidth: true

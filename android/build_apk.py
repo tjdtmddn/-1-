@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
@@ -29,17 +30,38 @@ APP_FILES = (
     "mission_history.py", "missions.py", "Main.qml", "DrawAnimation.qml", "Doodle.qml",
     "MobileNavigation.qml", "app_updates.py", "app_version.py",
     "photo_verifier.py", "PhotoProof.qml", "PhotoFileDialog.qml",
-    "team_controller.py", "team_missions.py", "monthly_history.py", "title_system.py",
+    "team_controller.py", "team_missions.py", "team_service.py", "monthly_history.py", "title_system.py",
     "history_sync.py", "lan_sync_server.py", "sync_protocol.py", "sync_storage.py", "team_sync_store.py",
 )
 
 
 def stage_app(destination: Path) -> None:
+    service_config = run_path(str(PROJECT / "photo_service_config.py"))
+    default_service_url = service_config["SERVICE_URL"]
+    service_url = os.environ.get("DAILY_MISSION_VERIFY_URL", "").strip() or default_service_url
+    default_team_url = service_config["TEAM_SERVICE_URL"]
+    team_url = os.environ.get("DAILY_MISSION_TEAM_URL", "").strip() or (
+        service_url.rsplit("/verify", 1)[0] + "/teams" if service_url else default_team_url
+    )
+    if service_url:
+        url = urlsplit(service_url)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.path != "/verify" or url.query or url.fragment or url.port == 0):
+            raise ValueError("DAILY_MISSION_VERIFY_URL must be a public HTTPS /verify URL without credentials.")
+    if team_url:
+        url = urlsplit(team_url)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.path != "/teams" or url.query or url.fragment or url.port == 0):
+            raise ValueError("DAILY_MISSION_TEAM_URL must be a public HTTPS /teams URL without credentials.")
     destination.mkdir(parents=True, exist_ok=False)
     for filename in APP_FILES:
         shutil.copy2(PROJECT / filename, destination / filename)
     shutil.copy2(ANDROID / "main.py", destination / "main.py")
     shutil.copy2(ANDROID / "mission-icon.png", destination / "mission-icon.png")
+    (destination / "photo_service_config.py").write_text(
+        f"SERVICE_URL = {service_url!r}\nTEAM_SERVICE_URL = {team_url!r}\n",
+        encoding="utf-8",
+    )
 
 
 def parse_args():

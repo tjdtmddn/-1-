@@ -3,7 +3,7 @@ services:
     name: daily-mission-verify
     runtime: python
     plan: free
-    buildCommand: python -m pip install -r requirements-server.txt
+    buildCommand: python -m pip install -r requirements-server.txt && python -m py_compile verification_server.py team_sync_store.py
     startCommand: python verification_server.py
     healthCheckPath: /health
     envVars:

@@ -88,6 +88,46 @@ class CatalogTeamSyncTests(unittest.TestCase):
         self.assertEqual({item["name"]: item["completed"] for item in owner_state["memberStatuses"]},
                          {"팀장": False, "팀원": True})
 
+    def test_cloud_team_migration_preserves_history_and_allows_copied_local_data(self):
+        teams = SharedTeamStore(self.storage)
+        team_id = "a" * 32
+        today = date(2026, 12, 15)
+        historic_day = date(2026, 12, 2).isoformat()
+        record = {
+            "date": historic_day,
+            "mission": "기존 산책 미션",
+            "completed": True,
+        }
+        migration = {
+            "action": "migrate",
+            "teamId": team_id,
+            "month": self.today.strftime("%Y-%m"),
+            "value": "기존 팀",
+            "memberName": "이전 기기 A",
+            "legacyInvite": "A1B2C3D4",
+            "missions": ["온라인 사용자 미션"],
+            "records": [record],
+        }
+
+        first = teams.perform("device-a", migration, today=today)
+        self.assertEqual(first["selected"], team_id)
+        self.assertEqual(first["mission"], "온라인 사용자 미션")
+        self.assertEqual(first["inviteCode"] and len(first["inviteCode"]), 16)
+        self.assertEqual(first["memberCount"], 1)
+
+        second = teams.perform(
+            "device-b",
+            {**migration, "memberName": "이전 기기 B"},
+            today=today,
+        )
+        self.assertEqual(second["memberCount"], 2)
+        history = next(item for item in second["monthly"] if item["date"] == historic_day)
+        self.assertTrue(history["completed"])
+
+        repeated = teams.perform("device-a", migration, today=today)
+        self.assertEqual(repeated["memberCount"], 2)
+        self.assertEqual(repeated["inviteCode"], first["inviteCode"])
+
 
 if __name__ == "__main__":
     unittest.main()
